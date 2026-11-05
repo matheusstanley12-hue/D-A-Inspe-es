@@ -1,3 +1,6 @@
+import { supabase } from '../supabaseClient';
+import { idbGet, idbSet } from '../utils/idbStorage';
+
 // ============================================================
 // Formulários & Operação Store — fonte única de verdade em Produção
 // ============================================================
@@ -176,6 +179,7 @@ export function getForms(): InspectionForm[] {
 }
 
 export function saveForms(forms: InspectionForm[]): void {
+  idbSet(STORAGE_KEY, forms).catch(() => {});
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(forms));
   } catch { /* ignore */ }
@@ -240,6 +244,9 @@ export function saveFormResponse(response: FormResponse): void {
   const updated = [response, ...existing.filter(r => r.id !== response.id)];
   memoryResponses = updated;
 
+  // Persistência em IndexedDB (suporta centenas de MB de fotos/laudos)
+  idbSet(RESPONSES_STORAGE_KEY, updated).catch(() => {});
+
   try {
     localStorage.setItem(RESPONSES_STORAGE_KEY, JSON.stringify(updated));
   } catch {
@@ -290,6 +297,9 @@ export function saveExpense(expense: InspectorExpense): void {
   const existing = getExpenses();
   const updated = [expense, ...existing.filter(e => e.id !== expense.id)];
   memoryExpenses = updated;
+
+  idbSet(EXPENSES_STORAGE_KEY, updated).catch(() => {});
+
   try {
     localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(updated));
   } catch {
@@ -336,6 +346,7 @@ export function getClients(): SystemClient[] {
 
 export function saveClients(clients: SystemClient[], deletedClientIds?: string[]): void {
   memoryClients = clients;
+  idbSet(CLIENTS_STORAGE_KEY, clients).catch(() => {});
   try {
     localStorage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify(clients));
   } catch { /* ignore */ }
@@ -388,6 +399,7 @@ export function getServiceOrders(): ServiceOrder[] {
 
 export function saveServiceOrders(orders: ServiceOrder[], deletedOrderIds?: string[]): void {
   memoryOrders = orders;
+  idbSet(ORDERS_STORAGE_KEY, orders).catch(() => {});
   try {
     localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
   } catch { /* ignore */ }
@@ -698,12 +710,13 @@ export function resetUserPasswordToDefault(userId: string): SystemUser | null {
 }
 
 // ============================================================
-// Sincronização em Tempo Real (App Mobile <-> Sistema Web)
+// Sincronização em Tempo Real (Supabase Cloud + App Mobile + Sistema Web)
 // ============================================================
 const DEFAULT_SERVER_URLS = [
   typeof window !== 'undefined' && window.location.origin.startsWith('http') && !window.location.origin.includes('localhost')
     ? `${window.location.origin}/api/sync`
     : null,
+  'http://10.10.130.93:5173/api/sync',
   'http://10.10.131.201:5173/api/sync',
   'http://10.10.131.136:5173/api/sync',
   'http://10.10.131.94:5173/api/sync',
@@ -712,7 +725,7 @@ const DEFAULT_SERVER_URLS = [
 ].filter(Boolean) as string[];
 
 export function getSyncServerUrl(): string {
-  return localStorage.getItem('da_sync_server_url') || 'http://10.10.131.201:5173';
+  return localStorage.getItem('da_sync_server_url') || 'http://10.10.130.93:5173';
 }
 
 export function setSyncServerUrl(url: string): void {
@@ -734,6 +747,214 @@ function getCandidateSyncEndpoints(): string[] {
   return list;
 }
 
+// Sincronização direta com o Supabase Cloud
+async function syncToSupabase(payload: {
+  forms?: InspectionForm[];
+  responses?: FormResponse[];
+  expenses?: InspectorExpense[];
+  clients?: SystemClient[];
+  orders?: ServiceOrder[];
+  users?: SystemUser[];
+}): Promise<void> {
+  try {
+    if (payload.responses && payload.responses.length > 0) {
+      const rows = payload.responses.map(r => ({
+        id: r.id,
+        form_id: r.formId,
+        form_name: r.formName,
+        category: r.category || 'Geral',
+        inspector_name: r.inspectorName,
+        inspector_signature: r.inspectorSignature || null,
+        submitted_at: r.submittedAt,
+        answers: r.answers || {},
+        fields_snapshot: r.fieldsSnapshot || [],
+        attachments: r.attachments || [],
+        updated_at: new Date().toISOString(),
+      }));
+      await supabase.from('form_responses').upsert(rows);
+    }
+    if (payload.expenses && payload.expenses.length > 0) {
+      const rows = payload.expenses.map(e => ({
+        id: e.id,
+        category: e.category,
+        valor: e.valor,
+        description: e.description || '',
+        inspector_name: e.inspectorName,
+        receipt: !!e.receipt,
+        receipt_url: e.receiptUrl || null,
+        receipt_name: e.receiptName || null,
+        created_at: e.createdAt,
+        updated_at: new Date().toISOString(),
+      }));
+      await supabase.from('expenses').upsert(rows);
+    }
+    if (payload.orders && payload.orders.length > 0) {
+      const rows = payload.orders.map(o => ({
+        id: o.id,
+        code: o.code,
+        client: o.client,
+        location: o.location,
+        inspector: o.inspector,
+        inspector_email: o.inspectorEmail || null,
+        type: o.type || 'Inspeção',
+        form_id: o.formId || null,
+        status: o.status,
+        date: o.date,
+        start_time: o.StartTime || null,
+        end_time: o.EndTime || null,
+        progress: o.progress || 0,
+        notes: o.notes || null,
+        response_id: o.responseId || null,
+        recorded_gps_trail: o.recordedGpsTrail || [],
+        traveled_km: o.traveledKm || 0,
+        started_at: o.startedAt || null,
+        finished_at: o.finishedAt || null,
+        updated_at: new Date().toISOString(),
+      }));
+      await supabase.from('service_orders').upsert(rows);
+    }
+    if (payload.clients && payload.clients.length > 0) {
+      const rows = payload.clients.map(c => ({
+        id: c.id,
+        company_name: c.companyName,
+        cnpj: c.cnpj || null,
+        contact_name: c.contactName || null,
+        email: c.email || null,
+        phone: c.phone || null,
+        address: c.address || null,
+        active_ovs: c.activeOvs || 0,
+        status: c.status || 'ativo',
+        updated_at: new Date().toISOString(),
+      }));
+      await supabase.from('clients').upsert(rows);
+    }
+    if (payload.forms && payload.forms.length > 0) {
+      const rows = payload.forms.map(f => ({
+        id: f.id,
+        name: f.name,
+        description: f.description || '',
+        category: f.category || 'Geral',
+        status: f.status || 'published',
+        color: f.color || 'blue',
+        fields: f.fields || [],
+        updated_at: new Date().toISOString(),
+      }));
+      await supabase.from('forms').upsert(rows);
+    }
+  } catch (err) {
+    // Silencia erros caso as tabelas do Supabase ainda não tenham sido criadas ou esteja offline
+  }
+}
+
+async function syncFromSupabase(): Promise<boolean> {
+  try {
+    let hasData = false;
+    const incoming: any = {};
+
+    const [respRes, expRes, ordRes, cliRes, formRes] = await Promise.allSettled([
+      supabase.from('form_responses').select('*').order('submitted_at', { ascending: false }).limit(200),
+      supabase.from('expenses').select('*').order('created_at', { ascending: false }).limit(200),
+      supabase.from('service_orders').select('*').order('created_at', { ascending: false }).limit(200),
+      supabase.from('clients').select('*').limit(200),
+      supabase.from('forms').select('*').limit(100),
+    ]);
+
+    if (respRes.status === 'fulfilled' && !respRes.value.error && Array.isArray(respRes.value.data) && respRes.value.data.length > 0) {
+      incoming.responses = respRes.value.data.map((r: any) => ({
+        id: r.id,
+        formId: r.form_id,
+        formName: r.form_name,
+        category: r.category,
+        inspectorName: r.inspector_name,
+        inspectorSignature: r.inspector_signature,
+        submittedAt: r.submitted_at,
+        answers: r.answers || {},
+        fieldsSnapshot: r.fields_snapshot || [],
+        attachments: r.attachments || [],
+      }));
+      hasData = true;
+    }
+
+    if (expRes.status === 'fulfilled' && !expRes.value.error && Array.isArray(expRes.value.data) && expRes.value.data.length > 0) {
+      incoming.expenses = expRes.value.data.map((e: any) => ({
+        id: e.id,
+        category: e.category,
+        valor: Number(e.valor) || 0,
+        description: e.description || '',
+        inspectorName: e.inspector_name,
+        createdAt: e.created_at,
+        receipt: !!e.receipt,
+        receiptUrl: e.receipt_url,
+        receiptName: e.receipt_name,
+      }));
+      hasData = true;
+    }
+
+    if (ordRes.status === 'fulfilled' && !ordRes.value.error && Array.isArray(ordRes.value.data) && ordRes.value.data.length > 0) {
+      incoming.orders = ordRes.value.data.map((o: any) => ({
+        id: o.id,
+        code: o.code,
+        client: o.client,
+        location: o.location,
+        inspector: o.inspector,
+        inspectorEmail: o.inspector_email,
+        type: o.type,
+        formId: o.form_id,
+        status: o.status,
+        date: o.date,
+        StartTime: o.start_time,
+        EndTime: o.end_time,
+        progress: Number(o.progress) || 0,
+        notes: o.notes,
+        responseId: o.response_id,
+        recordedGpsTrail: o.recorded_gps_trail || [],
+        traveledKm: Number(o.traveled_km) || 0,
+        startedAt: o.started_at,
+        finishedAt: o.finished_at,
+      }));
+      hasData = true;
+    }
+
+    if (cliRes.status === 'fulfilled' && !cliRes.value.error && Array.isArray(cliRes.value.data) && cliRes.value.data.length > 0) {
+      incoming.clients = cliRes.value.data.map((c: any) => ({
+        id: c.id,
+        companyName: c.company_name,
+        cnpj: c.cnpj,
+        contactName: c.contact_name,
+        email: c.email,
+        phone: c.phone,
+        address: c.address,
+        activeOvs: Number(c.active_ovs) || 0,
+        status: c.status,
+        createdAt: c.created_at,
+      }));
+      hasData = true;
+    }
+
+    if (formRes.status === 'fulfilled' && !formRes.value.error && Array.isArray(formRes.value.data) && formRes.value.data.length > 0) {
+      incoming.forms = formRes.value.data.map((f: any) => ({
+        id: f.id,
+        name: f.name,
+        description: f.description || '',
+        category: f.category || 'Geral',
+        createdAt: f.created_at,
+        fields: f.fields || [],
+        status: f.status || 'published',
+        color: f.color || 'blue',
+      }));
+      hasData = true;
+    }
+
+    if (hasData) {
+      applyServerSyncData(incoming);
+      return true;
+    }
+  } catch {
+    // Offline ou tabelas ainda não criadas
+  }
+  return false;
+}
+
 export async function pushSyncToServer(payload: {
   forms?: InspectionForm[];
   replaceForms?: boolean;
@@ -749,6 +970,10 @@ export async function pushSyncToServer(payload: {
   replaceUsers?: boolean;
   deletedUserIds?: string[];
 }): Promise<boolean> {
+  // 1. Tenta sincronizar com Supabase Cloud imediatamente
+  syncToSupabase(payload).catch(() => {});
+
+  // 2. Tenta endpoints de rede local / LAN
   const endpoints = getCandidateSyncEndpoints();
   for (const url of endpoints) {
     try {
@@ -774,6 +999,10 @@ export async function pushSyncToServer(payload: {
 }
 
 export async function syncFromServer(): Promise<boolean> {
+  // 1. Puxa dados do Supabase Cloud
+  const supabaseOk = await syncFromSupabase();
+
+  // 2. Puxa dos endpoints locais se disponíveis
   const endpoints = getCandidateSyncEndpoints();
   for (const url of endpoints) {
     try {
@@ -813,17 +1042,18 @@ export async function syncFromServer(): Promise<boolean> {
       // Tenta o próximo endpoint
     }
   }
-  return false;
+  return supabaseOk;
 }
 
 function applyServerSyncData(data: any): void {
   if (!data) return;
 
   if (Array.isArray(data.forms) && data.forms.length > 0) {
+    idbSet(STORAGE_KEY, data.forms).catch(() => {});
     const currentStr = localStorage.getItem(STORAGE_KEY);
     const nextStr = JSON.stringify(data.forms);
     if (currentStr !== nextStr) {
-      localStorage.setItem(STORAGE_KEY, nextStr);
+      try { localStorage.setItem(STORAGE_KEY, nextStr); } catch { /* ignore */ }
       window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
     }
   }
@@ -858,6 +1088,7 @@ function applyServerSyncData(data: any): void {
     );
     const prevCount = memoryResponses ? memoryResponses.length : 0;
     memoryResponses = merged;
+    idbSet(RESPONSES_STORAGE_KEY, merged).catch(() => {});
     try {
       const currentStr = localStorage.getItem(RESPONSES_STORAGE_KEY);
       const nextStr = JSON.stringify(merged);
@@ -882,6 +1113,7 @@ function applyServerSyncData(data: any): void {
     );
     const prevCount = memoryExpenses ? memoryExpenses.length : 0;
     memoryExpenses = merged;
+    idbSet(EXPENSES_STORAGE_KEY, merged).catch(() => {});
     try {
       const currentStr = localStorage.getItem(EXPENSES_STORAGE_KEY);
       const nextStr = JSON.stringify(merged);
@@ -904,6 +1136,7 @@ function applyServerSyncData(data: any): void {
     const merged = Array.from(map.values());
     const prevCount = memoryClients ? memoryClients.length : 0;
     memoryClients = merged;
+    idbSet(CLIENTS_STORAGE_KEY, merged).catch(() => {});
     try {
       const currentStr = localStorage.getItem(CLIENTS_STORAGE_KEY);
       const nextStr = JSON.stringify(merged);
@@ -926,6 +1159,7 @@ function applyServerSyncData(data: any): void {
     const merged = Array.from(map.values());
     const prevCount = memoryOrders ? memoryOrders.length : 0;
     memoryOrders = merged;
+    idbSet(ORDERS_STORAGE_KEY, merged).catch(() => {});
     try {
       const currentStr = localStorage.getItem(ORDERS_STORAGE_KEY);
       const nextStr = JSON.stringify(merged);
@@ -941,7 +1175,7 @@ function applyServerSyncData(data: any): void {
   }
 }
 
-// Iniciar polling automático e escuta entre abas
+// Iniciar carregamento IndexedDB, polling automático e escuta entre abas
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_KEY) window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
@@ -952,8 +1186,58 @@ if (typeof window !== 'undefined') {
     if (e.key === USERS_STORAGE_KEY) window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
   });
 
-  // Sincronizar a cada 3 segundos
-  setTimeout(() => { syncFromServer(); }, 500);
+  // Hidratação assíncrona inicial a partir do IndexedDB (suporte a fotos e laudos pesados)
+  (async () => {
+    try {
+      const [idbResp, idbExp, idbOrd, idbCli] = await Promise.all([
+        idbGet<FormResponse[]>(RESPONSES_STORAGE_KEY),
+        idbGet<InspectorExpense[]>(EXPENSES_STORAGE_KEY),
+        idbGet<ServiceOrder[]>(ORDERS_STORAGE_KEY),
+        idbGet<SystemClient[]>(CLIENTS_STORAGE_KEY),
+      ]);
+      if (Array.isArray(idbResp) && idbResp.length > 0) {
+        const local = getFormResponses();
+        const map = new Map<string, FormResponse>();
+        for (const r of local) if (r && r.id !== 'resp_default_001') map.set(r.id, r);
+        for (const r of idbResp) if (r && r.id !== 'resp_default_001') map.set(r.id, r);
+        memoryResponses = Array.from(map.values()).sort(
+          (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+        );
+        window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
+      }
+      if (Array.isArray(idbExp) && idbExp.length > 0) {
+        const local = getExpenses();
+        const map = new Map<string, InspectorExpense>();
+        for (const e of local) map.set(e.id, e);
+        for (const e of idbExp) map.set(e.id, e);
+        memoryExpenses = Array.from(map.values());
+        window.dispatchEvent(new Event(EXPENSES_CHANGE_EVENT));
+      }
+      if (Array.isArray(idbOrd) && idbOrd.length > 0) {
+        const local = getServiceOrders();
+        const map = new Map<string, ServiceOrder>();
+        for (const o of local) map.set(o.id, o);
+        for (const o of idbOrd) map.set(o.id, o);
+        memoryOrders = Array.from(map.values());
+        window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
+      }
+      if (Array.isArray(idbCli) && idbCli.length > 0) {
+        const local = getClients();
+        const map = new Map<string, SystemClient>();
+        for (const c of local) map.set(c.id, c);
+        for (const c of idbCli) map.set(c.id, c);
+        memoryClients = Array.from(map.values());
+        window.dispatchEvent(new Event(CLIENTS_CHANGE_EVENT));
+      }
+    } catch {
+      // ignore
+    }
+
+    // Sincronizar dados imediatamente
+    syncFromServer();
+  })();
+
+  // Polling a cada 3 segundos
   setInterval(() => { syncFromServer(); }, 3000);
 }
 

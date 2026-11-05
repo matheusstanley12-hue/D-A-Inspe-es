@@ -184,21 +184,27 @@ ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 
 -- Políticas para profiles (permite leitura/escrita para usuários autenticados e chave anon)
+DROP POLICY IF EXISTS "Permitir acesso total a profiles" ON public.profiles;
 CREATE POLICY "Permitir acesso total a profiles" ON public.profiles FOR ALL USING (true) WITH CHECK (true);
 
 -- Políticas para forms
+DROP POLICY IF EXISTS "Permitir acesso total a forms" ON public.forms;
 CREATE POLICY "Permitir acesso total a forms" ON public.forms FOR ALL USING (true) WITH CHECK (true);
 
 -- Políticas para service_orders
+DROP POLICY IF EXISTS "Permitir acesso total a service_orders" ON public.service_orders;
 CREATE POLICY "Permitir acesso total a service_orders" ON public.service_orders FOR ALL USING (true) WITH CHECK (true);
 
 -- Políticas para form_responses
+DROP POLICY IF EXISTS "Permitir acesso total a form_responses" ON public.form_responses;
 CREATE POLICY "Permitir acesso total a form_responses" ON public.form_responses FOR ALL USING (true) WITH CHECK (true);
 
 -- Políticas para clients
+DROP POLICY IF EXISTS "Permitir acesso total a clients" ON public.clients;
 CREATE POLICY "Permitir acesso total a clients" ON public.clients FOR ALL USING (true) WITH CHECK (true);
 
 -- Políticas para expenses
+DROP POLICY IF EXISTS "Permitir acesso total a expenses" ON public.expenses;
 CREATE POLICY "Permitir acesso total a expenses" ON public.expenses FOR ALL USING (true) WITH CHECK (true);
 
 -- ==============================================================================
