@@ -45,9 +45,19 @@ function App() {
     // Parâmetro de URL para testes, pré-visualizações ou deep links
     const params = new URLSearchParams(window.location.search);
     const roleParam = params.get('role');
+    const unitParam = params.get('unit');
+    if (unitParam === 'MG' || unitParam === 'SP') {
+      setActiveUnit(unitParam);
+    }
     if (roleParam === 'inspetor' || roleParam === 'gestor' || roleParam === 'cliente') {
       setUserRole(roleParam);
-      setUserEmail(roleParam === 'inspetor' ? 'matheus.stanley12@gmail.com' : 'admin@dainspecoes.com.br');
+      if (roleParam === 'cliente') {
+        setUserEmail(unitParam === 'MG' ? 'cliente.mg@deainspecoes.com.br' : 'cliente@dainspecoes.com.br');
+      } else if (roleParam === 'inspetor') {
+        setUserEmail(unitParam === 'MG' ? 'inspetor.mg@deainspecoes.com.br' : 'matheus.stanley12@gmail.com');
+      } else {
+        setUserEmail(unitParam === 'MG' ? 'gestor.mg@deainspecoes.com.br' : 'admin@dainspecoes.com.br');
+      }
       setIsAuthenticated(true);
       return;
     }
