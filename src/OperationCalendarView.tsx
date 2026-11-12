@@ -3,11 +3,16 @@ import { Calendar as BigCalendar, dateFnsLocalizer } from 'react-big-calendar';
 import { format, parse, startOfWeek, getDay, addMonths, subMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
-import { ChevronLeft, ChevronRight, ChevronDown, Calendar as CalendarIcon, Check, Search, FileText, Tag, MapPin, Clock, User, X } from 'react-feather';
 import { 
-  getServiceOrders, ORDERS_CHANGE_EVENT, type ServiceOrder,
+  ChevronLeft, ChevronRight, ChevronDown, Calendar as CalendarIcon, 
+  Check, FileText, Tag, MapPin, Clock, User, X, Plus 
+} from 'react-feather';
+import toast from 'react-hot-toast';
+import { 
+  getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getSystemUsers, USERS_CHANGE_EVENT, type SystemUser,
-  getFormResponses, RESPONSES_CHANGE_EVENT, type FormResponse
+  getFormResponses, RESPONSES_CHANGE_EVENT, type FormResponse,
+  getClients, CLIENTS_CHANGE_EVENT, type SystemClient
 } from './stores/formulariosStore';
 
 const locales = {
@@ -100,7 +105,7 @@ const CustomEvent = ({ event }: any) => {
   
   return (
     <div 
-      className={`group relative w-full h-full flex items-center px-1 py-0.5 rounded-sm border-l-4 shadow-sm text-xs cursor-pointer
+      className={`group relative w-full h-full flex items-center px-1 py-0.5 rounded-sm border-l-4 shadow-xs text-xs cursor-pointer
         ${event.color === 'red' ? 'bg-[#fdf4f4] border-[#d13438] text-[#d13438]' : 'bg-blue-50 border-blue-500 text-blue-700'}
       `}
       style={isStriped ? { backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 5px, rgba(209,52,56,0.1) 5px, rgba(209,52,56,0.1) 10px)' } : {}}
@@ -108,7 +113,7 @@ const CustomEvent = ({ event }: any) => {
       <span className="font-semibold mr-1 shrink-0">{format(event.start, 'HH:mm')}</span>
       <span className="truncate font-medium">{event.title} <span className="text-[10px] opacity-70 ml-1">({event.inspector})</span></span>
       
-      {/* Tooltip Hover - Only visible on desktop hover */}
+      {/* Tooltip Hover */}
       <div className="absolute hidden lg:group-hover:block bottom-full left-1/2 -translate-x-1/2 mb-2 w-80 bg-white border border-gray-200 shadow-2xl rounded-md p-4 text-gray-700 z-[9999] text-[13px] font-normal cursor-default text-left">
         <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-white border-b border-r border-gray-200 transform rotate-45"></div>
         
@@ -118,8 +123,6 @@ const CustomEvent = ({ event }: any) => {
           <div className="flex items-center"><Tag size={14} className="text-gray-600 mr-3 shrink-0" /><span className="font-semibold mr-1">Tipo de tarefa:</span> {event.taskType}</div>
           <div className="flex items-center"><Check size={14} className="text-gray-600 mr-3 shrink-0" /><span className="font-semibold mr-1">Cliente:</span> {event.title}</div>
           <div className="flex items-start"><MapPin size={14} className="text-gray-600 mr-3 mt-0.5 shrink-0" /><span className="font-semibold mr-1 shrink-0">Endereço:</span> <span className="line-clamp-2">{event.address}</span></div>
-          <div className="flex items-center"><Clock size={14} className="text-gray-600 mr-3 shrink-0" /><span className="font-semibold mr-1">Duração real:</span> {event.duration}</div>
-          <div className="flex items-center"><User size={14} className="text-gray-600 mr-3 shrink-0" /><span className="font-semibold mr-1">Responsável:</span> {event.inspector}</div>
         </div>
       </div>
     </div>
@@ -132,24 +135,29 @@ export default function OperationCalendarView() {
   const [view, setView] = useState('month');
   const [selectedInspector, setSelectedInspector] = useState('all');
   const [selectedEvent, setSelectedEvent] = useState<any>(null);
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
 
   const [orders, setOrders] = useState<ServiceOrder[]>(() => getServiceOrders());
   const [users, setUsers] = useState<SystemUser[]>(() => getSystemUsers().filter(u => u.role === 'inspetor'));
   const [responses, setResponses] = useState<FormResponse[]>(() => getFormResponses());
+  const [clients, setClients] = useState<SystemClient[]>(() => getClients());
 
   useEffect(() => {
     const updateOrd = () => setOrders(getServiceOrders());
     const updateUsers = () => setUsers(getSystemUsers().filter(u => u.role === 'inspetor'));
     const updateResp = () => setResponses(getFormResponses());
+    const updateClients = () => setClients(getClients());
 
     window.addEventListener(ORDERS_CHANGE_EVENT, updateOrd);
     window.addEventListener(USERS_CHANGE_EVENT, updateUsers);
     window.addEventListener(RESPONSES_CHANGE_EVENT, updateResp);
+    window.addEventListener(CLIENTS_CHANGE_EVENT, updateClients);
 
     return () => {
       window.removeEventListener(ORDERS_CHANGE_EVENT, updateOrd);
       window.removeEventListener(USERS_CHANGE_EVENT, updateUsers);
       window.removeEventListener(RESPONSES_CHANGE_EVENT, updateResp);
+      window.removeEventListener(CLIENTS_CHANGE_EVENT, updateClients);
     };
   }, []);
 
@@ -167,19 +175,27 @@ export default function OperationCalendarView() {
 
   orders.forEach((o, idx) => {
     let startDate = new Date();
+    let endDate = new Date();
     if (o.date) {
       const parts = o.date.split('-');
       if (parts.length === 3) {
-        const [h, m] = (o.StartTime || '08:00').split(':').map(Number);
-        startDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), h || 8, m || 0);
+        const [h, m] = (o.StartTime || '08:30').split(':').map(Number);
+        startDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), h || 8, m || 30);
+        
+        if (o.EndTime) {
+          const [eh, em] = o.EndTime.split(':').map(Number);
+          endDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), eh || 11, em || 30);
+        } else {
+          endDate = new Date(startDate.getTime() + 2 * 60 * 60 * 1000);
+        }
       }
     }
-    const endDate = new Date(startDate.getTime() + 2 * 60 * 60 * 1000);
     const color = COLOR_PALETTE[idx % COLOR_PALETTE.length];
+    const horarioLabel = o.StartTime ? `${o.StartTime}${o.EndTime ? ' - ' + o.EndTime : ''}` : '08:30';
 
     calendarEvents.push({
       id: o.id,
-      title: o.client,
+      title: `${o.client} • ${o.type}`,
       start: startDate,
       end: endDate,
       inspector: o.inspector,
@@ -189,7 +205,7 @@ export default function OperationCalendarView() {
       status: o.status,
       taskType: o.type,
       address: o.location || 'Em campo',
-      duration: '2h00min'
+      duration: `${horarioLabel} (${o.location || 'Unidade Cliente'})`
     });
   });
 
@@ -232,9 +248,9 @@ export default function OperationCalendarView() {
     const nums = Array.from({ length: numDays }, (_, i) => i + 1);
 
     return (
-      <div className="w-full mt-4">
-        <div className="flex justify-between items-center mb-4 px-2">
-          <span className="font-semibold text-gray-800 text-sm">{format(miniCalendarMonth, 'MMMM yyyy', { locale: ptBR })}</span>
+      <div className="w-full mt-2">
+        <div className="flex justify-between items-center mb-3 px-2">
+          <span className="font-bold text-gray-800 text-xs capitalize">{format(miniCalendarMonth, 'MMMM yyyy', { locale: ptBR })}</span>
           <div className="flex gap-1">
             <ChevronLeft size={16} className="text-gray-400 cursor-pointer hover:text-gray-600" onClick={() => {
               const newDate = subMonths(miniCalendarMonth, 1);
@@ -248,7 +264,7 @@ export default function OperationCalendarView() {
             }} />
           </div>
         </div>
-        <div className="grid grid-cols-7 gap-1 text-center text-xs mb-2 text-gray-500 font-medium">
+        <div className="grid grid-cols-7 gap-1 text-center text-[10px] mb-1 text-gray-500 font-bold">
           {days.map((d, i) => <div key={i}>{d}</div>)}
         </div>
         <div className="grid grid-cols-7 gap-y-1 text-center text-xs">
@@ -259,7 +275,7 @@ export default function OperationCalendarView() {
             
             let btnClass = 'text-gray-700 hover:bg-gray-100';
             if (isToday) {
-              btnClass = 'bg-[#5b5fc7] text-white font-bold hover:bg-[#4b4e9f]';
+              btnClass = 'bg-blue-600 text-white font-bold hover:bg-blue-700';
             } else if (isSelected) {
               btnClass = 'bg-gray-200 text-gray-900 font-bold';
             }
@@ -270,9 +286,9 @@ export default function OperationCalendarView() {
                 onClick={() => {
                   const newDate = new Date(miniCalendarMonth.getFullYear(), miniCalendarMonth.getMonth(), n);
                   setSelectedDate(newDate);
-                  setView('day'); // Switch big calendar to day view to see programming
+                  setView('day');
                 }}
-                className={`w-7 h-7 flex items-center justify-center mx-auto rounded-full cursor-pointer transition-colors ${btnClass}`}
+                className={`w-6 h-6 flex items-center justify-center mx-auto rounded-full cursor-pointer transition-colors text-xs ${btnClass}`}
               >
                 {n}
               </div>
@@ -286,19 +302,31 @@ export default function OperationCalendarView() {
   return (
     <div className="h-full flex w-full max-w-[1600px] mx-auto bg-white animate-[fadeIn_0.3s_ease-out]">
       
-      {/* Left Sidebar (Teams Style) */}
+      {/* Left Sidebar */}
       <div className="w-64 border-r border-gray-200 flex flex-col pt-4">
         <h2 className="text-xl font-bold text-gray-900 px-5 mb-2">Calendário</h2>
         
+        {/* Botão Novo Agendamento */}
+        <div className="px-4 pb-3">
+          <button
+            type="button"
+            onClick={() => setIsScheduleModalOpen(true)}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer"
+          >
+            <Plus size={15} />
+            <span>Agendar Inspeção</span>
+          </button>
+        </div>
+
         {/* Mini Calendar */}
-        <div className="px-3 border-b border-gray-100 pb-4">
+        <div className="px-3 border-b border-gray-100 pb-3">
           {renderMiniCalendar()}
         </div>
 
         {/* Agenda Inspetores Filter */}
         <div className="flex-1 overflow-y-auto p-2 custom-scrollbar">
           <div className="mt-2">
-            <div className="flex items-center text-sm font-semibold text-gray-600 px-3 py-2 cursor-pointer hover:bg-gray-50 rounded">
+            <div className="flex items-center text-xs font-bold text-gray-500 uppercase tracking-wider px-3 py-2">
               <ChevronDown size={14} className="mr-1.5" /> Agenda dos Inspetores
             </div>
             <div className="mt-1 space-y-1 px-1">
@@ -306,13 +334,13 @@ export default function OperationCalendarView() {
                 <div 
                   key={insp.id}
                   onClick={() => setSelectedInspector(insp.id)}
-                  className={`flex items-center px-3 py-2 cursor-pointer rounded-md text-sm ${selectedInspector === insp.id ? 'bg-gray-100 font-semibold' : 'hover:bg-gray-50 text-gray-600'}`}
+                  className={`flex items-center px-3 py-2 cursor-pointer rounded-md text-xs ${selectedInspector === insp.id ? 'bg-gray-100 font-bold text-gray-900' : 'hover:bg-gray-50 text-gray-600'}`}
                 >
                   <div 
-                    className="w-4 h-4 rounded-full mr-3 border-2 flex items-center justify-center" 
+                    className="w-3.5 h-3.5 rounded-full mr-2.5 border-2 flex items-center justify-center shrink-0" 
                     style={{ borderColor: insp.color, backgroundColor: selectedInspector === insp.id ? insp.color : 'transparent' }}
                   >
-                    {selectedInspector === insp.id && <Check size={10} color="white" />}
+                    {selectedInspector === insp.id && <Check size={8} color="white" />}
                   </div>
                   <span className="truncate">{insp.name}</span>
                 </div>
@@ -326,17 +354,16 @@ export default function OperationCalendarView() {
       <div className="flex-1 flex flex-col h-full bg-white relative">
         <style>
           {`
-            /* Customizing Big Calendar to look like Teams */
             .rbc-month-view { border: none !important; border-top: 1px solid #e5e7eb !important; }
             .rbc-day-bg { border-left: 1px solid #e5e7eb !important; border-bottom: 1px solid #e5e7eb !important; }
-            .rbc-header { border-bottom: 1px solid #e5e7eb !important; border-left: 1px solid #e5e7eb !important; text-align: left; padding: 8px; font-weight: 400; font-size: 13px; color: #616161; }
+            .rbc-header { border-bottom: 1px solid #e5e7eb !important; border-left: 1px solid #e5e7eb !important; text-align: left; padding: 8px; font-weight: 500; font-size: 12px; color: #64748b; }
             .rbc-header:first-child, .rbc-day-bg:first-child { border-left: none !important; }
-            .rbc-date-cell { text-align: left; padding: 8px; font-size: 14px; color: #242424; }
-            .rbc-today { background-color: #f0f4f8 !important; border: 2px solid #5b5fc7 !important; }
+            .rbc-date-cell { text-align: left; padding: 6px; font-size: 13px; color: #1e293b; font-weight: 600; }
+            .rbc-today { background-color: #f1f5f9 !important; border: 2px solid #2563eb !important; }
             .rbc-event { background: transparent !important; border: none !important; padding: 0 !important; margin-bottom: 2px; overflow: visible !important; }
             .rbc-row-segment { padding: 0 4px !important; overflow: visible !important; }
             .rbc-row-content { z-index: 10 !important; }
-            .rbc-today .rbc-date-cell a { background-color: #5b5fc7; color: white; border-radius: 50%; padding: 4px 6px; font-weight: bold; }
+            .rbc-today .rbc-date-cell a { background-color: #2563eb; color: white; border-radius: 50%; padding: 2px 6px; font-weight: bold; }
           `}
         </style>
         
@@ -349,7 +376,7 @@ export default function OperationCalendarView() {
           date={selectedDate}
           onNavigate={(newDate) => {
             setSelectedDate(newDate);
-            setMiniCalendarMonth(newDate); // Mantém o mini calendário sincronizado quando o principal navegar
+            setMiniCalendarMonth(newDate);
           }}
           view={view as any}
           onView={(newView) => setView(newView)}
@@ -363,61 +390,258 @@ export default function OperationCalendarView() {
 
       {/* Event Details Modal */}
       {selectedEvent && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-lg shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-[scaleIn_0.2s_ease-out]">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-[scaleIn_0.2s_ease-out]">
             {/* Header */}
-            <div className="bg-[#0066cc] text-white px-6 py-4 flex items-center justify-between">
-              <h2 className="text-xl font-bold">Detalhes da {selectedEvent.os}</h2>
-              <div className="flex items-center space-x-3">
-                <button className="text-sm px-3 py-1 bg-white/20 hover:bg-white/30 rounded border border-white/30 transition-colors">Trocar para versão nova</button>
-                <button onClick={() => setSelectedEvent(null)} className="text-white/80 hover:text-white transition-colors"><X size={24} /></button>
+            <div className="bg-[#0c1b30] text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold text-blue-400 uppercase tracking-widest block">Detalhes do Agendamento</span>
+                <h2 className="text-lg font-black">{selectedEvent.os} — {selectedEvent.title}</h2>
               </div>
-            </div>
-            
-            {/* Tabs */}
-            <div className="flex border-b border-gray-200 px-6">
-              {['Tarefa', 'Monitoramento', 'Equipamentos', 'Orçamentos', 'Valores'].map((tab, i) => (
-                <div key={tab} className={`px-4 py-3 text-sm font-semibold cursor-pointer ${i === 0 ? 'text-[#0066cc] border-b-2 border-[#0066cc]' : 'text-gray-500 hover:text-gray-700'}`}>
-                  {tab}
-                </div>
-              ))}
+              <button onClick={() => setSelectedEvent(null)} className="text-white/80 hover:text-white p-1 rounded-lg cursor-pointer">
+                <X size={20} />
+              </button>
             </div>
             
             {/* Content */}
-            <div className="p-6 overflow-y-auto flex-1 text-sm text-gray-700">
-              <div className="grid grid-cols-2 gap-y-6 gap-x-12">
-                <div className="flex items-center"><User size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">De:</span> {selectedEvent.inspector}</div>
-                <div className="flex items-center"><User size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Para:</span> {selectedEvent.inspector}</div>
-                
-                <div className="flex items-center"><CalendarIcon size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Data da tarefa:</span> {format(selectedEvent.start, 'dd/MM/yyyy')} às {format(selectedEvent.start, 'HH:mm')}</div>
-                <div className="flex items-center"><span className="font-bold text-gray-400 mr-3 text-lg shrink-0">!</span> <span className="font-semibold mr-1">Prioridade:</span> Alta</div>
-                
-                <div className="flex items-center"><Tag size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Tipo:</span> {selectedEvent.taskType}</div>
-                <div className="flex items-center"><FileText size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Questionário padrão:</span> Checklist Padrão</div>
-                
-                <div className="flex items-center"><Clock size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Duração informada:</span> {selectedEvent.duration}</div>
-                <div className="flex items-center"><MapPin size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1 shrink-0">Endereço:</span> <span className="truncate">{selectedEvent.address}</span></div>
-                
-                <div className="flex items-center"><Tag size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Orientação:</span> Inspeção Geral</div>
-                <div className="flex items-center"><Check size={16} className="text-gray-400 mr-3 shrink-0" /> <span className="font-semibold mr-1">Código externo:</span> - </div>
-              </div>
-              
-              <div className="mt-8 flex justify-center">
-                <button className="flex items-center text-blue-600 hover:text-blue-800 font-semibold text-sm">
-                  <Search size={16} className="mr-2" /> Mais informações
-                </button>
+            <div className="p-6 overflow-y-auto flex-1 text-xs text-gray-700 space-y-4">
+              <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
+                <div className="flex items-start">
+                  <User size={16} className="text-blue-500 mr-2.5 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-bold text-slate-500 block">Inspetor Designado:</span>
+                    <span className="text-slate-900 font-bold text-sm">{selectedEvent.inspector}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-start">
+                  <CalendarIcon size={16} className="text-blue-500 mr-2.5 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-bold text-slate-500 block">Data & Horário:</span>
+                    <span className="text-slate-900 font-bold text-sm">
+                      {format(selectedEvent.start, 'dd/MM/yyyy')} às {format(selectedEvent.start, 'HH:mm')}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-start">
+                  <Tag size={16} className="text-blue-500 mr-2.5 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-bold text-slate-500 block">Tipo de Serviço:</span>
+                    <span className="text-slate-900 font-semibold">{selectedEvent.taskType}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-start">
+                  <Clock size={16} className="text-blue-500 mr-2.5 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-bold text-slate-500 block">Status Operacional:</span>
+                    <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                      {selectedEvent.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="col-span-2 flex items-start">
+                  <MapPin size={16} className="text-blue-500 mr-2.5 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-bold text-slate-500 block">Endereço / Local de Atendimento:</span>
+                    <span className="text-slate-900 font-medium">{selectedEvent.address}</span>
+                  </div>
+                </div>
               </div>
             </div>
             
             {/* Footer */}
-            <div className="border-t border-gray-200 p-4 bg-gray-50 flex items-center justify-between">
-              <button onClick={() => setSelectedEvent(null)} className="px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-100 font-medium flex items-center transition-colors">
-                <X size={16} className="mr-2" /> Fechar
+            <div className="border-t border-gray-200 p-4 bg-gray-50 flex items-center justify-end">
+              <button 
+                onClick={() => setSelectedEvent(null)} 
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-xl text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                Fechar
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* Modal Novo Agendamento */}
+      {isScheduleModalOpen && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-[slideIn_0.2s_ease-out]">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-slate-50/70">
+              <div>
+                <h2 className="text-base font-extrabold text-gray-900">Agendar Atendimento ao Cliente</h2>
+                <p className="text-xs text-gray-500">O horário e data agendados aparecerão automaticamente no calendário do cliente</p>
+              </div>
+              <button 
+                type="button" 
+                onClick={() => setIsScheduleModalOpen(false)} 
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-full hover:bg-gray-200 transition-colors cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fd = new FormData(e.currentTarget);
+                const client = (fd.get('client') as string)?.trim();
+                const inspector = (fd.get('inspector') as string)?.trim();
+                const type = (fd.get('type') as string)?.trim() || 'Inspeção Técnica';
+                const date = (fd.get('date') as string) || format(new Date(), 'yyyy-MM-dd');
+                const StartTime = (fd.get('StartTime') as string) || '08:30';
+                const EndTime = (fd.get('EndTime') as string) || '11:30';
+                const location = (fd.get('location') as string)?.trim() || '';
+                const notes = (fd.get('notes') as string)?.trim() || '';
+
+                if (!client) {
+                  toast.error('Informe o nome da empresa do cliente.');
+                  return;
+                }
+
+                const code = `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+                const newOrder: ServiceOrder = {
+                  id: 'os_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                  code,
+                  client,
+                  inspector: inspector || 'Inspetor D&A',
+                  type,
+                  location,
+                  status: 'Agendada',
+                  date,
+                  StartTime,
+                  EndTime,
+                  progress: 0,
+                  notes,
+                  createdAt: new Date().toISOString(),
+                };
+
+                upsertServiceOrder(newOrder);
+                setIsScheduleModalOpen(false);
+                toast.success(`Atendimento para "${client}" agendado com sucesso para ${format(parse(date, 'yyyy-MM-dd', new Date()), 'dd/MM/yyyy')} às ${StartTime}!`);
+              }}
+              className="p-6 space-y-4 text-xs"
+            >
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Empresa / Cliente *</label>
+                {clients.length > 0 ? (
+                  <select name="client" required className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                    {clients.map(c => (
+                      <option key={c.id} value={c.companyName}>{c.companyName}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    name="client"
+                    required
+                    placeholder="Ex: Vale S.A."
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Data Agendada *</label>
+                  <input
+                    type="date"
+                    name="date"
+                    defaultValue={format(selectedDate || new Date(), 'yyyy-MM-dd')}
+                    required
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Tipo de Serviço</label>
+                  <select name="type" className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                    <option value="Diligenciamento">Diligenciamento</option>
+                    <option value="Solda">Solda</option>
+                    <option value="Fabricação">Fabricação</option>
+                    <option value="Estrutura Metálica">Estrutura Metálica</option>
+                    <option value="Pintura e Tratamento">Pintura e Tratamento</option>
+                    <option value="Inspeção Geral">Inspeção Geral</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Horário de Início *</label>
+                  <input
+                    type="time"
+                    name="StartTime"
+                    defaultValue="08:30"
+                    required
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Horário de Término</label>
+                  <input
+                    type="time"
+                    name="EndTime"
+                    defaultValue="11:30"
+                    required
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Inspetor Designado</label>
+                <select name="inspector" className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                  {users.map(u => (
+                    <option key={u.id} value={u.name}>{u.name} ({u.email})</option>
+                  ))}
+                  {users.length === 0 && <option value="Inspetor D&A">Inspetor D&A</option>}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Local / Endereço do Atendimento</label>
+                <input
+                  type="text"
+                  name="location"
+                  placeholder="Ex: Pátio Fabril, Setor 2"
+                  className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">Instruções / Escopo</label>
+                <textarea
+                  name="notes"
+                  rows={2}
+                  placeholder="Observações que o cliente poderá consultar..."
+                  className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none resize-none"
+                />
+              </div>
+
+              <div className="pt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsScheduleModalOpen(false)}
+                  className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-all shadow-md cursor-pointer"
+                >
+                  Confirmar Agendamento
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

@@ -119,7 +119,8 @@ export default function ServiceOrdersView() {
     const inspector = (fd.get('inspector') as string)?.trim();
     const type = (fd.get('type') as string)?.trim() || 'Diligenciamento';
     const date = (fd.get('date') as string) || format(new Date(), 'yyyy-MM-dd');
-    const StartTime = (fd.get('StartTime') as string) || '08:00';
+    const StartTime = (fd.get('StartTime') as string) || '08:30';
+    const EndTime = (fd.get('EndTime') as string) || '11:30';
     const location = (fd.get('location') as string)?.trim() || '';
     const notes = (fd.get('notes') as string)?.trim() || '';
 
@@ -139,6 +140,7 @@ export default function ServiceOrdersView() {
       status: 'Agendada',
       date,
       StartTime,
+      EndTime,
       progress: 0,
       notes,
       createdAt: new Date().toISOString(),
@@ -468,6 +470,16 @@ export default function ServiceOrdersView() {
                 <div>
                   <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">Data Agendada</label>
                   <input type="date" name="date" defaultValue={format(new Date(), 'yyyy-MM-dd')} required className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 bg-gray-50 focus:bg-white outline-none" />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">Horário de Início</label>
+                  <input type="time" name="StartTime" defaultValue="08:30" required className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 bg-gray-50 focus:bg-white outline-none" />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">Horário de Término</label>
+                  <input type="time" name="EndTime" defaultValue="11:30" required className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 bg-gray-50 focus:bg-white outline-none" />
                 </div>
 
                 <div className="col-span-2">

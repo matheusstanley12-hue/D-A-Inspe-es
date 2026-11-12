@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { 
   LogOut, Calendar as CalendarIcon, Clock, MapPin, FileText, 
   Download, Search, Activity, Menu, Shield, Briefcase, ChevronRight,
-  Award, Filter, Layers, CheckCircle
+  Award, Layers, CheckCircle
 } from 'react-feather';
 import { Calendar as BigCalendar, dateFnsLocalizer } from 'react-big-calendar';
 import { format, parse, startOfWeek, getDay } from 'date-fns';
@@ -42,11 +42,11 @@ export default function ClientPortalMG({
   userEmail?: string;
   clientName?: string;
 }) {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'laudos' | 'cronograma' | 'plantas'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'laudos' | 'cronograma'>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => typeof window !== 'undefined' ? window.innerWidth >= 768 : false);
-  const [plantFilter, setPlantFilter] = useState('Todas');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedResponseModal, setSelectedResponseModal] = useState<FormResponse | null>(null);
+  const [selectedScheduleModal, setSelectedScheduleModal] = useState<ServiceOrder | null>(null);
 
   // Consulta de ordens e respostas isoladas nos bastidores para a regional
   const [orders, setOrders] = useState<ServiceOrder[]>(() => getServiceOrders('MG'));
@@ -69,14 +69,24 @@ export default function ClientPortalMG({
   // Nome da Empresa do Cliente (Prioridade: empresa cadastrada no usuário > nome do cliente > fallback corporativo)
   const activeClientName = initialClientName || registeredUser?.company || registeredUser?.name || 'Área do Cliente';
 
-  // Filtro de Ordens por Cliente (quando específico da empresa)
+  // Normalização para correspondência de nome da empresa
+  const normalizeText = (text: string) => {
+    return (text || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, ' ')
+      .trim();
+  };
+
+  // Filtro de Ordens por Cliente (quando o gestor agenda com o nome da empresa, aparece automaticamente)
   const clientOrders = useMemo(() => {
     if (!activeClientName || activeClientName === 'Área do Cliente') return orders;
-    const cleanClient = activeClientName.toLowerCase();
-    const matched = orders.filter(o => 
-      o.client.toLowerCase().includes(cleanClient) ||
-      cleanClient.includes(o.client.toLowerCase())
-    );
+    const cleanClient = normalizeText(activeClientName);
+    const matched = orders.filter(o => {
+      const oClient = normalizeText(o.client);
+      return oClient.includes(cleanClient) || cleanClient.includes(oClient);
+    });
     return matched.length > 0 ? matched : orders;
   }, [orders, activeClientName]);
 
@@ -84,9 +94,9 @@ export default function ClientPortalMG({
 
   const clientResponses = useMemo(() => {
     if (!activeClientName || activeClientName === 'Área do Cliente') return responses;
-    const cleanClient = activeClientName.toLowerCase();
+    const cleanClient = normalizeText(activeClientName);
     const matched = responses.filter(r => {
-      const clientInResp = (r.answers?.os_cliente || r.answers?.empresa || r.answers?.cliente || '').toLowerCase();
+      const clientInResp = normalizeText(r.answers?.os_cliente || r.answers?.empresa || r.answers?.cliente || '');
       return clientInResp.includes(cleanClient) || cleanClient.includes(clientInResp);
     });
     return matched.length > 0 ? matched : responses;
@@ -94,39 +104,29 @@ export default function ClientPortalMG({
 
   const displayResponses = clientResponses;
 
-  // Plantas e unidades industriais extraídas dinamicamente das ordens da empresa
-  const availablePlants = useMemo(() => {
-    const rawLocations = displayOrders.map(o => o.location).filter((loc): loc is string => Boolean(loc && loc.trim()));
-    const unique = Array.from(new Set(rawLocations));
-    return ['Todas', ...(unique.length > 0 ? unique : ['Unidade Principal', 'Setor Fabril', 'Pátio Operacional'])];
-  }, [displayOrders]);
-
-  // Filtragem por planta ou termo de busca
+  // Filtragem por busca
   const filteredOrders = useMemo(() => {
     return displayOrders.filter(o => {
-      const matchesPlant = plantFilter === 'Todas' || (o.location || '').toLowerCase().includes(plantFilter.toLowerCase());
       const matchesSearch = !searchQuery || 
         o.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
         o.client.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (o.location || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (o.type || '').toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesPlant && matchesSearch;
+      return matchesSearch;
     });
-  }, [displayOrders, plantFilter, searchQuery]);
+  }, [displayOrders, searchQuery]);
 
   const filteredResponses = useMemo(() => {
     return displayResponses.filter(r => {
-      const matchesPlant = plantFilter === 'Todas' || 
-        (r.answers?.os_endereco || r.answers?.local || '').toLowerCase().includes(plantFilter.toLowerCase());
       const matchesSearch = !searchQuery || 
         r.formName.toLowerCase().includes(searchQuery.toLowerCase()) ||
         r.inspectorName.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (r.answers?.os_numero || '').toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesPlant && matchesSearch;
+      return matchesSearch;
     });
-  }, [displayResponses, plantFilter, searchQuery]);
+  }, [displayResponses, searchQuery]);
 
-  // Métricas de Qualidade e Conformidade
+  // Métricas
   const totalOrdens = displayOrders.length;
   const concluidas = displayOrders.filter(o => o.status === 'Concluída' || (o.status as string) === 'Finalizada').length;
   const emAndamento = displayOrders.filter(o => o.status === 'Em Andamento').length;
@@ -136,27 +136,50 @@ export default function ClientPortalMG({
     ? Math.round(((concluidas + laudosEmitidos) / Math.max(totalOrdens + laudosEmitidos, 1)) * 100) 
     : 100;
 
-  // Eventos para o calendário
+  // Próximos Atendimentos Agendados para o Cliente (Ordenados por data e horário)
+  const scheduledAppointments = useMemo(() => {
+    return displayOrders
+      .filter(o => o.status === 'Agendada' || o.status === 'Em Andamento')
+      .sort((a, b) => {
+        const da = a.date ? new Date(`${a.date}T${a.StartTime || '08:00'}`).getTime() : 0;
+        const db = b.date ? new Date(`${b.date}T${b.StartTime || '08:00'}`).getTime() : 0;
+        return da - db;
+      });
+  }, [displayOrders]);
+
+  // Eventos para o calendário com DIA e HORÁRIO claramente especificados
   const calendarEvents = useMemo(() => {
     return displayOrders.map((o) => {
       let start = new Date();
+      let end = new Date();
       if (o.date) {
         const parts = o.date.split('-');
         if (parts.length === 3) {
-          const [h, m] = (o.StartTime || '08:00').split(':').map(Number);
-          start = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), h || 8, m || 0);
+          const [h, m] = (o.StartTime || '08:30').split(':').map(Number);
+          start = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), h || 8, m || 30);
+          
+          if (o.EndTime) {
+            const [eh, em] = o.EndTime.split(':').map(Number);
+            end = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), eh || 11, em || 30);
+          } else {
+            end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+          }
         }
       }
-      const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+
+      const horarioString = o.StartTime ? `${o.StartTime}${o.EndTime ? ' às ' + o.EndTime : ''}` : '08:30';
+
       return {
         id: o.id,
-        title: `${o.type} • ${o.client}`,
+        rawOrder: o,
+        title: `${horarioString} • ${o.type} (${o.inspector})`,
         start,
         end,
         os: o.code,
         status: o.status,
         inspector: o.inspector,
-        address: o.location || 'Planta Operacional',
+        address: o.location || 'Unidade Operacional',
+        horario: horarioString,
       };
     });
   }, [displayOrders]);
@@ -169,7 +192,7 @@ export default function ClientPortalMG({
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
-      doc.text('CERTIFICADO TÉCNICO DE INSPEÇÃO', 14, startY + 6);
+      doc.text(isResponse ? 'CERTIFICADO TÉCNICO DE INSPEÇÃO' : 'COMPROVANTE DE AGENDAMENTO DE INSPEÇÃO', 14, startY + 6);
 
       const bodyData = isResponse ? [
         ['Documento / Laudo', orderOrResp.formName],
@@ -181,26 +204,28 @@ export default function ClientPortalMG({
         ['Observações Técnicas', orderOrResp.answers?.os_observacoes || 'Conforme requisitos técnicos'],
       ] : [
         ['Ordem de Serviço (OS)', orderOrResp.code],
-        ['Tipo de Inspeção', orderOrResp.type || 'Inspeção em Campo'],
+        ['Tipo de Atendimento', orderOrResp.type || 'Inspeção em Campo'],
         ['Cliente / Solicitante', orderOrResp.client || activeClientName],
-        ['Planta / Unidade', orderOrResp.location || 'Unidade Operacional'],
-        ['Inspetor Mobilizado', orderOrResp.inspector],
-        ['Data Programada', orderOrResp.date || 'Recente'],
-        ['Status Atual', orderOrResp.status],
+        ['Local / Endereço', orderOrResp.location || 'Unidade Operacional'],
+        ['Inspetor Designado', orderOrResp.inspector],
+        ['Data do Atendimento', orderOrResp.date || 'Recente'],
+        ['Horário Agendado', `${orderOrResp.StartTime || '08:30'}${orderOrResp.EndTime ? ' às ' + orderOrResp.EndTime : ''}`],
+        ['Status Operacional', orderOrResp.status],
+        ['Observações', orderOrResp.notes || 'Equipe técnica mobilizada conforme programação.'],
       ];
 
       autoTable(doc, {
         startY: startY + 12,
-        head: [['Parâmetro Técnico', 'Especificação']],
+        head: [['Parâmetro', 'Informação']],
         body: bodyData,
         theme: 'striped',
-        headStyles: { fillColor: [12, 27, 48] }, // Tom azul corporativo D&A
+        headStyles: { fillColor: [12, 27, 48] },
         styles: { fontSize: 10, cellPadding: 5 },
       });
 
       const cleanFileName = activeClientName.replace(/[^a-zA-Z0-9]/g, '_');
       doc.save(`DA_Inspecoes_${cleanFileName}_${codeOrTitle}.pdf`);
-      toast.success('Certificado Técnico baixado com sucesso!');
+      toast.success('Documento baixado com sucesso!');
     } catch (err) {
       console.error(err);
       toast.error('Não foi possível gerar o PDF.');
@@ -218,7 +243,7 @@ export default function ClientPortalMG({
         />
       )}
 
-      {/* Sidebar Corporativa do Cliente */}
+      {/* Sidebar Corporativa */}
       <aside className={`bg-[#0c1b30] text-slate-300 flex flex-col transition-all duration-300 fixed md:relative inset-y-0 left-0 z-50 md:z-20 shadow-2xl md:shadow-none ${
         isSidebarOpen ? 'w-72 md:w-64 translate-x-0' : 'w-0 -translate-x-full md:translate-x-0 overflow-hidden'
       }`}>
@@ -239,7 +264,7 @@ export default function ClientPortalMG({
         <div className="p-3 mx-3 my-3 rounded-xl bg-slate-900/90 border border-slate-800">
           <div className="flex items-center gap-1.5 text-blue-400 mb-1">
             <Layers size={13} />
-            <span className="text-[10px] font-bold uppercase tracking-wider">Empresa Cadastrada</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider">Empresa Atendida</span>
           </div>
           <p className="text-xs font-black text-white truncate">{activeClientName}</p>
           <div className="flex items-center gap-1 mt-1.5 text-[10px] text-emerald-400 font-semibold">
@@ -286,18 +311,11 @@ export default function ClientPortalMG({
           >
             <CalendarIcon size={16} className="mr-3 shrink-0" />
             <span>Cronograma de Inspeção</span>
-          </button>
-
-          <button
-            onClick={() => { setActiveTab('plantas'); setIsSidebarOpen(false); }}
-            className={`w-full flex items-center px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all ${
-              activeTab === 'plantas'
-                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
-                : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
-            }`}
-          >
-            <MapPin size={16} className="mr-3 shrink-0" />
-            <span>Unidades & Plantas</span>
+            {agendadas > 0 && (
+              <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500 text-white font-mono font-bold">
+                {agendadas}
+              </span>
+            )}
           </button>
         </nav>
 
@@ -339,21 +357,6 @@ export default function ClientPortalMG({
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Seletor de Planta / Unidade */}
-            <div className="hidden lg:flex items-center gap-1.5 text-xs bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
-              <Filter size={13} className="text-slate-500" />
-              <span className="font-bold text-slate-500">Unidade:</span>
-              <select
-                value={plantFilter}
-                onChange={(e) => setPlantFilter(e.target.value)}
-                className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer"
-              >
-                {availablePlants.map(p => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-            </div>
-
             <button
               onClick={onLogout}
               className="text-xs font-bold px-3 py-1.5 text-slate-600 hover:text-red-600 bg-slate-100 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
@@ -376,7 +379,7 @@ export default function ClientPortalMG({
                   <div>
                     <div className="flex items-center gap-2 mb-2">
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-500 text-white">
-                        Painel de Controle
+                        Painel Corporativo
                       </span>
                       <span className="text-xs text-blue-200 font-medium">Conformidade e Rastreabilidade Total</span>
                     </div>
@@ -384,17 +387,24 @@ export default function ClientPortalMG({
                       {activeClientName}
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-                      Acompanhamento em tempo real das ordens de serviço, ensaios não destrutivos, laudos técnicos e cronogramas operacionais.
+                      Acompanhamento em tempo real de ordens de serviço, ensaios não destrutivos, laudos técnicos e cronogramas operacionais.
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setActiveTab('laudos')}
+                      onClick={() => setActiveTab('cronograma')}
                       className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-black shadow-lg transition-all flex items-center gap-2 cursor-pointer"
                     >
+                      <CalendarIcon size={15} />
+                      <span>Ver Cronograma</span>
+                    </button>
+                    <button
+                      onClick={() => setActiveTab('laudos')}
+                      className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer"
+                    >
                       <FileText size={15} />
-                      <span>Ver Laudos Emitidos</span>
+                      <span>Laudos Emitidos</span>
                     </button>
                   </div>
                 </div>
@@ -426,9 +436,9 @@ export default function ClientPortalMG({
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-bold text-slate-500">Em Execução</p>
-                    <p className="text-2xl font-black text-amber-600 mt-1">{emAndamento}</p>
-                    <span className="text-[11px] text-slate-500">{agendadas} agendadas</span>
+                    <p className="text-xs font-bold text-slate-500">Agendados / Em Andamento</p>
+                    <p className="text-2xl font-black text-amber-600 mt-1">{agendadas + emAndamento}</p>
+                    <span className="text-[11px] text-slate-500">{agendadas} agendados</span>
                   </div>
                   <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
                     <Clock size={22} />
@@ -468,7 +478,7 @@ export default function ClientPortalMG({
                     <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-100 uppercase tracking-wider">
                       <tr>
                         <th className="py-3 px-4">Código OS</th>
-                        <th className="py-3 px-4">Planta / Localidade</th>
+                        <th className="py-3 px-4">Localidade</th>
                         <th className="py-3 px-4">Tipo de Inspeção</th>
                         <th className="py-3 px-4">Inspetor</th>
                         <th className="py-3 px-4">Status</th>
@@ -605,75 +615,268 @@ export default function ClientPortalMG({
             </div>
           )}
 
-          {/* TAB 3: CRONOGRAMA OPERACIONAL */}
+          {/* TAB 3: CRONOGRAMA DE INSPEÇÃO (COM DIA E HORÁRIO SINCRONIZADOS DO GESTOR) */}
           {activeTab === 'cronograma' && (
-            <div className="space-y-4 max-w-7xl mx-auto">
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 flex items-center justify-between">
+            <div className="space-y-6 max-w-7xl mx-auto">
+              
+              {/* Header do Cronograma com Avisos em Tempo Real */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-base font-black text-slate-900">Cronograma de Inspeção</h2>
-                  <p className="text-xs text-slate-500">Planejamento e mobilização das frentes de inspeção em campo</p>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800">
+                      Sincronização em Tempo Real
+                    </span>
+                    <span className="text-xs text-slate-400 font-medium">Atualizado automaticamente pelo gestor</span>
+                  </div>
+                  <h2 className="text-lg font-black text-slate-900">Cronograma de Atendimento e Inspeção</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Consulte os dias e horários marcados pela equipe técnica para os atendimentos à sua empresa.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="bg-slate-50 px-4 py-2 rounded-xl border border-slate-200 text-center">
+                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Atendimentos Agendados</span>
+                    <span className="text-base font-black text-blue-600">{scheduledAppointments.length}</span>
+                  </div>
                 </div>
               </div>
 
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs h-[600px]">
-                <BigCalendar
-                  localizer={localizer}
-                  events={calendarEvents}
-                  startAccessor="start"
-                  endAccessor="end"
-                  style={{ height: '100%' }}
-                  messages={{
-                    next: 'Próximo',
-                    previous: 'Anterior',
-                    today: 'Hoje',
-                    month: 'Mês',
-                    week: 'Semana',
-                    day: 'Dia',
-                  }}
-                  onSelectEvent={(event: any) => {
-                    handleDownloadPDF(event, false);
-                  }}
-                />
-              </div>
-            </div>
-          )}
+              {/* Destaque: Próximos Atendimentos Agendados com DIA e HORÁRIO marcado */}
+              {scheduledAppointments.length > 0 && (
+                <div>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Clock size={16} className="text-blue-600" />
+                    <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
+                      Próximos Atendimentos Confirmados para {activeClientName}
+                    </h3>
+                  </div>
 
-          {/* TAB 4: UNIDADES & PLANTAS */}
-          {activeTab === 'plantas' && (
-            <div className="space-y-4 max-w-7xl mx-auto">
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <h2 className="text-base font-black text-slate-900">Unidades & Plantas Atendidas</h2>
-                <p className="text-xs text-slate-500">Frentes operacionais e locais com acompanhamento técnico ativo</p>
-              </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {scheduledAppointments.map(app => {
+                      let dateFormatted = app.date || 'Data a confirmar';
+                      try {
+                        if (app.date) {
+                          const parsed = parse(app.date, 'yyyy-MM-dd', new Date());
+                          dateFormatted = format(parsed, "EEEE, dd 'de' MMMM", { locale: ptBR });
+                        }
+                      } catch {}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {availablePlants.filter(p => p !== 'Todas').map(plant => {
-                  const ordersCount = displayOrders.filter(o => (o.location || '').toLowerCase().includes(plant.toLowerCase())).length;
-                  return (
-                    <div key={plant} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-                      <div>
-                        <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
-                          <MapPin size={20} />
+                      const horarioMarcado = app.StartTime 
+                        ? `${app.StartTime}${app.EndTime ? ' às ' + app.EndTime : ''}` 
+                        : '08:30';
+
+                      return (
+                        <div 
+                          key={app.id} 
+                          className="bg-white rounded-2xl border-2 border-blue-500/20 hover:border-blue-500 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                        >
+                          <div>
+                            {/* Header do Card com Status e OS */}
+                            <div className="flex items-center justify-between mb-2.5">
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 font-mono">
+                                {app.code}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                                <Clock size={11} />
+                                {app.status}
+                              </span>
+                            </div>
+
+                            {/* Destaque do Horário e Dia */}
+                            <div className="bg-gradient-to-r from-blue-50 to-indigo-50 p-3 rounded-xl border border-blue-100 mb-3">
+                              <div className="flex items-center gap-1.5 text-blue-700 font-black text-sm mb-1">
+                                <Clock size={15} />
+                                <span>{horarioMarcado}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5 text-slate-700 font-bold text-xs capitalize">
+                                <CalendarIcon size={14} className="text-blue-500 shrink-0" />
+                                <span>{dateFormatted}</span>
+                              </div>
+                            </div>
+
+                            {/* Detalhes do Atendimento */}
+                            <div className="space-y-1.5 text-xs text-slate-600">
+                              <div>
+                                <span className="text-slate-400 font-medium">Serviço:</span>{' '}
+                                <strong className="text-slate-900">{app.type}</strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 font-medium">Inspetor Responsável:</span>{' '}
+                                <strong className="text-slate-800">{app.inspector}</strong>
+                              </div>
+                              {app.location && (
+                                <div className="flex items-start gap-1">
+                                  <MapPin size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                                  <span className="text-slate-700">{app.location}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Ações */}
+                          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
+                            <button
+                              onClick={() => setSelectedScheduleModal(app)}
+                              className="flex-1 py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition-all cursor-pointer text-center"
+                            >
+                              Ver Detalhes
+                            </button>
+                            <button
+                              onClick={() => handleDownloadPDF(app, false)}
+                              className="py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                              title="Baixar Comprovante de Agendamento"
+                            >
+                              <Download size={13} />
+                              <span>PDF</span>
+                            </button>
+                          </div>
                         </div>
-                        <h3 className="text-sm font-black text-slate-900">{plant}</h3>
-                        <p className="text-xs text-slate-500 mt-1">Frente de inspeção e acompanhamento fabril dedicada</p>
-                      </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-600">{ordersCount} ordens vinculadas</span>
-                        <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
-                          Operação Ativa
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+              {/* Calendário Interativo Visual */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900">Visão em Calendário</h3>
+                    <p className="text-xs text-slate-400">Clique em qualquer atendimento no calendário para ver os detalhes completos</p>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs text-slate-500">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+                      <span>Atendimento Marcado</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-[600px]">
+                  <BigCalendar
+                    localizer={localizer}
+                    events={calendarEvents}
+                    startAccessor="start"
+                    endAccessor="end"
+                    style={{ height: '100%' }}
+                    messages={{
+                      next: 'Próximo',
+                      previous: 'Anterior',
+                      today: 'Hoje',
+                      month: 'Mês',
+                      week: 'Semana',
+                      day: 'Dia',
+                      agenda: 'Agenda',
+                    }}
+                    onSelectEvent={(event: any) => {
+                      if (event.rawOrder) {
+                        setSelectedScheduleModal(event.rawOrder);
+                      } else {
+                        handleDownloadPDF(event, false);
+                      }
+                    }}
+                  />
+                </div>
               </div>
             </div>
           )}
 
         </main>
       </div>
+
+      {/* Modal Ficha do Agendamento (Com Dia e Horário Marcado) */}
+      {selectedScheduleModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-[scaleIn_0.2s_ease-out]">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-900 font-mono">
+                  {selectedScheduleModal.code}
+                </span>
+                <h3 className="text-base font-black text-slate-900 mt-1">Ficha de Agendamento do Atendimento</h3>
+              </div>
+              <button
+                onClick={() => setSelectedScheduleModal(null)}
+                className="text-slate-400 hover:text-slate-600 font-black text-lg p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="py-4 space-y-4 text-xs">
+              {/* Box de Destaque: Dia e Horário */}
+              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 p-4 rounded-2xl border border-blue-100">
+                <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block mb-1">
+                  Horário e Dia Confirmados
+                </span>
+                <div className="flex items-center gap-2 text-base font-black text-blue-950">
+                  <Clock size={18} className="text-blue-600" />
+                  <span>
+                    {selectedScheduleModal.StartTime || '08:30'}
+                    {selectedScheduleModal.EndTime ? ` às ${selectedScheduleModal.EndTime}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 mt-1 capitalize">
+                  <CalendarIcon size={14} className="text-blue-500" />
+                  <span>
+                    {selectedScheduleModal.date
+                      ? format(parse(selectedScheduleModal.date, 'yyyy-MM-dd', new Date()), "EEEE, dd 'de' MMMM 'de' yyyy", { locale: ptBR })
+                      : 'Data agendada'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Informações Complementares */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-2.5">
+                <div>
+                  <span className="text-slate-400 font-medium block">Empresa Atendida:</span>
+                  <span className="font-bold text-slate-900 text-sm">{selectedScheduleModal.client}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium block">Tipo de Serviço / Inspeção:</span>
+                  <span className="font-bold text-slate-900">{selectedScheduleModal.type}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium block">Inspetor Técnico Mobilizado:</span>
+                  <span className="font-bold text-slate-900">{selectedScheduleModal.inspector}</span>
+                </div>
+                {selectedScheduleModal.location && (
+                  <div>
+                    <span className="text-slate-400 font-medium block">Local / Endereço da Inspeção:</span>
+                    <span className="font-medium text-slate-800">{selectedScheduleModal.location}</span>
+                  </div>
+                )}
+                {selectedScheduleModal.notes && (
+                  <div>
+                    <span className="text-slate-400 font-medium block">Instruções / Escopo:</span>
+                    <span className="font-normal text-slate-700 whitespace-pre-line">{selectedScheduleModal.notes}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setSelectedScheduleModal(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Fechar
+              </button>
+              <button
+                onClick={() => {
+                  handleDownloadPDF(selectedScheduleModal, false);
+                  setSelectedScheduleModal(null);
+                }}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={14} />
+                <span>Baixar Comprovante PDF</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Visualização de Laudo */}
       {selectedResponseModal && (
