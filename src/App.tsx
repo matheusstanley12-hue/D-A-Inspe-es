@@ -3,6 +3,7 @@ import Login, { type PendingFirstAccessUser } from './Login';
 import AdminView from './AdminView';
 import InspectorMobileApp from './InspectorMobileApp';
 import ClientPortal from './ClientPortal';
+import ClientPortalMG from './ClientPortalMG';
 import DevUserSelectScreen from './components/DevUserSelectScreen';
 import { Terminal } from 'react-feather';
 import { supabase } from './supabaseClient';
@@ -14,6 +15,10 @@ import {
   DEFAULT_INITIAL_PASSWORD,
   MASTER_DEV_EMAIL,
   MASTER_DEV_PASSWORD,
+  getActiveUnit,
+  setActiveUnit,
+  UNIT_CHANGE_EVENT,
+  type OperationalUnit,
   type SystemUser
 } from './stores/formulariosStore';
 
@@ -21,9 +26,16 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [userRole, setUserRole] = useState<'gestor' | 'inspetor' | 'cliente' | null>(null);
   const [userEmail, setUserEmail] = useState('');
+  const [activeUnit, setActiveUnitState] = useState<OperationalUnit>(() => getActiveUnit());
   const [loginError, setLoginError] = useState('');
   const [loading, setLoading] = useState(false);
   const [pendingFirstAccess, setPendingFirstAccess] = useState<PendingFirstAccessUser | null>(null);
+
+  useEffect(() => {
+    const onUnit = () => setActiveUnitState(getActiveUnit());
+    window.addEventListener(UNIT_CHANGE_EVENT, onUnit);
+    return () => window.removeEventListener(UNIT_CHANGE_EVENT, onUnit);
+  }, []);
   
   // Controle Exclusivo do Programador do Sistema (Matheus Stanley)
   const [isMasterDevLoggedIn, setIsMasterDevLoggedIn] = useState(false);
@@ -220,6 +232,9 @@ function App() {
         return;
       }
 
+      if (registeredUser.unit && registeredUser.unit !== 'TODAS') {
+        setActiveUnit(registeredUser.unit);
+      }
       setUserRole(mappedRole);
       setUserEmail(registeredUser.email);
       setIsAuthenticated(true);
@@ -294,8 +309,11 @@ function App() {
       user.role === 'inspetor' ? 'inspetor' : user.role === 'cliente' ? 'cliente' : 'gestor';
     setUserEmail(user.email);
     setUserRole(mappedRole);
+    if (user.unit && user.unit !== 'TODAS') {
+      setActiveUnit(user.unit);
+    }
     setShowDevUserSelector(false);
-    toast.success(`Visualizando aplicativo como: ${user.name} (${mappedRole.toUpperCase()})`);
+    toast.success(`Visualizando como: ${user.name} (${mappedRole.toUpperCase()} - Polo ${user.unit || 'SP'})`);
   };
 
   const handleConfirmNewPassword = async (newPass: string) => {
@@ -390,7 +408,11 @@ function App() {
             {userRole === 'inspetor' ? (
               <InspectorMobileApp onLogout={handleLogout} userEmail={userEmail} />
             ) : userRole === 'cliente' ? (
-              <ClientPortal onLogout={handleLogout} userEmail={userEmail} />
+              (activeUnit === 'MG' || (userEmail && findSystemUserByEmail(userEmail)?.unit === 'MG')) ? (
+                <ClientPortalMG onLogout={handleLogout} userEmail={userEmail} />
+              ) : (
+                <ClientPortal onLogout={handleLogout} userEmail={userEmail} />
+              )
             ) : (
               <AdminView onLogout={handleLogout} />
             )}

@@ -136,6 +136,22 @@ CREATE TABLE IF NOT EXISTS public.expenses (
 CREATE INDEX IF NOT EXISTS idx_expenses_inspector_email ON public.expenses(inspector_email);
 
 -- ==============================================================================
+-- 7.1 SEPARAÇÃO MULTI-UNIDADE: SP (São Paulo) & MG (Minas Gerais)
+-- ==============================================================================
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'SP';
+ALTER TABLE public.forms ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'TODAS';
+ALTER TABLE public.service_orders ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'SP';
+ALTER TABLE public.form_responses ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'SP';
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'SP';
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'SP';
+
+CREATE INDEX IF NOT EXISTS idx_profiles_unit ON public.profiles(unit);
+CREATE INDEX IF NOT EXISTS idx_service_orders_unit ON public.service_orders(unit);
+CREATE INDEX IF NOT EXISTS idx_form_responses_unit ON public.form_responses(unit);
+CREATE INDEX IF NOT EXISTS idx_clients_unit ON public.clients(unit);
+CREATE INDEX IF NOT EXISTS idx_expenses_unit ON public.expenses(unit);
+
+-- ==============================================================================
 -- 8. TRIGGER AUTOMÁTICO PARA CRIAÇÃO DE PERFIL VIA AUTH
 -- ==============================================================================
 CREATE OR REPLACE FUNCTION public.handle_new_user()

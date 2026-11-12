@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Search, Home, BarChart2, Calendar, Folder, LogOut,
   FileText, Settings, ChevronLeft, Menu, Users, Moon, Sun, FilePlus, Smartphone
@@ -16,9 +16,12 @@ import DashboardView from './DashboardView';
 import BoletimView from './BoletimView';
 import OperationCalendarView from './OperationCalendarView';
 import ClientImpersonationView from './ClientImpersonationView';
+import ClientPortalMG from './ClientPortalMG';
+import { getActiveUnit, setActiveUnit, UNIT_CHANGE_EVENT, type OperationalUnit } from './stores/formulariosStore';
 
 const AdminView = ({ onLogout }: { onLogout: () => void }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => typeof window !== 'undefined' ? window.innerWidth >= 768 : false);
+  const [activeUnit, setActiveUnitState] = useState<OperationalUnit>(() => getActiveUnit());
   const [activeMenu, setActiveMenu] = useState(() => {
     if (typeof window !== 'undefined') {
       const p = new URLSearchParams(window.location.search).get('menu');
@@ -29,6 +32,12 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
   const [isGestaoExpanded, setIsGestaoExpanded] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(document.documentElement.classList.contains('dark'));
   const [menuSearch, setMenuSearch] = useState('');
+
+  useEffect(() => {
+    const handleUnit = () => setActiveUnitState(getActiveUnit());
+    window.addEventListener(UNIT_CHANGE_EVENT, handleUnit);
+    return () => window.removeEventListener(UNIT_CHANGE_EVENT, handleUnit);
+  }, []);
 
   const selectMenu = (menu: string) => {
     setActiveMenu(menu);
@@ -206,14 +215,31 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                 )}
 
                 {matchesSearch('Tela do Cliente') && (
-                  <button 
-                    onClick={() => selectMenu('VisaoCliente')}
-                    className={`w-full flex items-center px-3 py-2 rounded-md transition-colors text-left ${
-                      activeMenu === 'VisaoCliente' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-[#1e293b] hover:text-white'
-                    }`}
-                  >
-                    <Users size={16} className="mr-3 shrink-0" /> <span className="truncate">Tela do Cliente</span>
-                  </button>
+                  <div className="space-y-1">
+                    <button 
+                      onClick={() => selectMenu('VisaoClienteSP')}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-md transition-colors text-left ${
+                        activeMenu === 'VisaoClienteSP' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-[#1e293b] hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center">
+                        <Users size={16} className="mr-3 shrink-0" /> <span className="truncate">Portal Cliente (SP)</span>
+                      </div>
+                      <span className="text-[9px] bg-amber-400/20 text-amber-300 px-1 rounded font-bold">SP</span>
+                    </button>
+
+                    <button 
+                      onClick={() => selectMenu('VisaoClienteMG')}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-md transition-colors text-left ${
+                        activeMenu === 'VisaoClienteMG' ? 'bg-red-600 text-white' : 'text-gray-400 hover:bg-[#1e293b] hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center">
+                        <Users size={16} className="mr-3 shrink-0" /> <span className="truncate">Portal Cliente (MG)</span>
+                      </div>
+                      <span className="text-[9px] bg-red-500/20 text-red-300 px-1 rounded font-bold">MG</span>
+                    </button>
+                  </div>
                 )}
               </nav>
             </div>
@@ -390,7 +416,43 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
           </div>
 
           {/* Right Side */}
-          <div className={`flex items-center space-x-2 sm:space-x-4 text-sm shrink-0 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+          <div className={`flex items-center space-x-2 sm:space-x-3 text-sm shrink-0 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+            
+            {/* Seletor de Unidade SP / MG */}
+            <div className={`flex items-center p-0.5 sm:p-1 rounded-xl border shadow-inner ${
+              isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-100 border-slate-200'
+            }`}>
+              <button
+                type="button"
+                onClick={() => setActiveUnit('SP')}
+                className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeUnit === 'SP'
+                    ? 'bg-[#0066cc] text-white shadow-sm'
+                    : isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Visualizar Unidade São Paulo (SP)"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                <span>SP</span>
+                <span className="hidden md:inline font-bold text-[11px] opacity-90">(São Paulo)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveUnit('MG')}
+                className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeUnit === 'MG'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Visualizar Unidade Minas Gerais (MG)"
+              >
+                <span className="w-2 h-2 rounded-full bg-red-400"></span>
+                <span>MG</span>
+                <span className="hidden md:inline font-bold text-[11px] opacity-90">(Minas Gerais)</span>
+              </button>
+            </div>
+
             <div className="flex items-center">
               <div className="h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-[#0066cc] text-white flex items-center justify-center font-bold text-xs sm:mr-2">
                 MS
@@ -470,7 +532,17 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
           )}
 
           {activeMenu === 'VisaoCliente' && (
+            activeUnit === 'MG'
+              ? <ClientPortalMG onLogout={() => selectMenu('Indicadores')} isImpersonating />
+              : <ClientImpersonationView onBack={() => selectMenu('Indicadores')} />
+          )}
+
+          {activeMenu === 'VisaoClienteSP' && (
             <ClientImpersonationView onBack={() => selectMenu('Indicadores')} />
+          )}
+
+          {activeMenu === 'VisaoClienteMG' && (
+            <ClientPortalMG onLogout={() => selectMenu('Indicadores')} isImpersonating />
           )}
 
           {activeMenu === 'Usuarios' && (

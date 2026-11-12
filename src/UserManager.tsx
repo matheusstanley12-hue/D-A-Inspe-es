@@ -10,6 +10,8 @@ import {
   DEFAULT_INITIAL_PASSWORD,
   MASTER_DEV_EMAIL,
   USERS_CHANGE_EVENT,
+  getActiveUnit,
+  type OperationalUnit,
   type SystemUser,
 } from './stores/formulariosStore';
 
@@ -38,6 +40,7 @@ export default function UserManager() {
     role: SystemUser['role'];
     status: SystemUser['status'];
     company: string;
+    unit: OperationalUnit;
     resetPasswordOnEdit: boolean;
   }>({
     name: '',
@@ -45,6 +48,7 @@ export default function UserManager() {
     role: 'inspetor',
     status: 'ativo',
     company: '',
+    unit: 'SP',
     resetPasswordOnEdit: false,
   });
 
@@ -61,12 +65,14 @@ export default function UserManager() {
   );
 
   const handleOpenAdd = () => {
+    const cur = getActiveUnit();
     setFormData({
       name: '',
       email: '',
       role: 'inspetor',
       status: 'ativo',
       company: '',
+      unit: cur === 'TODAS' ? 'SP' : cur,
       resetPasswordOnEdit: false,
     });
     setEditingUserId(null);
@@ -80,6 +86,7 @@ export default function UserManager() {
       role: user.role,
       status: user.status,
       company: user.company || '',
+      unit: user.unit || 'SP',
       resetPasswordOnEdit: false,
     });
     setEditingUserId(String(user.id));
@@ -130,6 +137,7 @@ export default function UserManager() {
               email: cleanEmail,
               role: formData.role,
               status: formData.status,
+              unit: formData.unit,
               company: formData.role === 'cliente' ? formData.company : undefined,
               password: formData.resetPasswordOnEdit ? DEFAULT_INITIAL_PASSWORD : u.password,
               mustChangePassword: formData.resetPasswordOnEdit ? true : u.mustChangePassword,
@@ -193,6 +201,7 @@ export default function UserManager() {
           role: formData.role,
           status: formData.status,
           company: formData.role === 'cliente' ? formData.company : undefined,
+          unit: formData.unit,
           mustChangePassword: true,
           updatedAt: nowTs,
         };
@@ -272,8 +281,17 @@ export default function UserManager() {
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-3 py-1 inline-flex text-xs leading-5 font-bold rounded-full border ${ROLE_COLORS[user.role]}`}>
+                    <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-bold rounded-full border ${ROLE_COLORS[user.role]}`}>
                       <Shield size={12} className="mr-1.5 mt-0.5" /> {ROLE_LABELS[user.role]}
+                    </span>
+                    <span className={`ml-2 px-2 py-0.5 inline-flex text-[10px] font-black uppercase rounded-md border ${
+                      user.unit === 'MG'
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : user.unit === 'TODAS'
+                        ? 'bg-purple-50 text-purple-700 border-purple-200'
+                        : 'bg-blue-50 text-blue-700 border-blue-200'
+                    }`}>
+                      {user.unit === 'MG' ? '🔺 MG' : user.unit === 'TODAS' ? '🌐 Global' : '🏢 SP'}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -396,12 +414,12 @@ export default function UserManager() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1">NÍVEL DE ACESSO</label>
                   <select 
                     value={formData.role} onChange={e => setFormData({...formData, role: e.target.value as SystemUser['role']})}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-md text-sm focus:ring-1 focus:ring-blue-500 bg-white font-medium" 
+                    className="w-full px-2.5 py-2 border border-gray-200 rounded-md text-xs focus:ring-1 focus:ring-blue-500 bg-white font-medium" 
                   >
                     <option value="inspetor">Inspetor</option>
                     <option value="financeiro">Financeiro</option>
@@ -409,12 +427,24 @@ export default function UserManager() {
                     <option value="cliente">Cliente</option>
                   </select>
                 </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">UNIDADE / POLO</label>
+                  <select 
+                    value={formData.unit} onChange={e => setFormData({...formData, unit: e.target.value as OperationalUnit})}
+                    className="w-full px-2.5 py-2 border border-gray-200 rounded-md text-xs focus:ring-1 focus:ring-blue-500 bg-white font-medium" 
+                  >
+                    <option value="SP">SP (São Paulo)</option>
+                    <option value="MG">MG (Minas Gerais)</option>
+                    <option value="TODAS">Todas as Unidades (Global)</option>
+                  </select>
+                </div>
                 
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1">STATUS</label>
                   <select 
                     value={formData.status} onChange={e => setFormData({...formData, status: e.target.value as SystemUser['status']})}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-md text-sm focus:ring-1 focus:ring-blue-500 bg-white font-medium" 
+                    className="w-full px-2.5 py-2 border border-gray-200 rounded-md text-xs focus:ring-1 focus:ring-blue-500 bg-white font-medium" 
                   >
                     <option value="ativo">Ativo</option>
                     <option value="inativo">Inativo</option>

@@ -2,6 +2,51 @@ import { supabase } from '../supabaseClient';
 import { idbGet, idbSet } from '../utils/idbStorage';
 
 // ============================================================
+// Multi-Unidades Operacionais: SP (São Paulo) & MG (Minas Gerais)
+// ============================================================
+export type OperationalUnit = 'SP' | 'MG' | 'TODAS';
+export const UNIT_CHANGE_EVENT = 'da_unit_changed';
+const ACTIVE_UNIT_KEY = 'da_active_operational_unit';
+
+let currentOperationalUnit: OperationalUnit = 'SP';
+
+export function getActiveUnit(): OperationalUnit {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem(ACTIVE_UNIT_KEY) as OperationalUnit | null;
+    if (saved === 'SP' || saved === 'MG' || saved === 'TODAS') {
+      currentOperationalUnit = saved;
+      return saved;
+    }
+  }
+  return currentOperationalUnit;
+}
+
+export function setActiveUnit(unit: OperationalUnit): void {
+  currentOperationalUnit = unit;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(ACTIVE_UNIT_KEY, unit);
+    } catch {}
+    window.dispatchEvent(new CustomEvent(UNIT_CHANGE_EVENT, { detail: unit }));
+    window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
+    window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
+    window.dispatchEvent(new Event(EXPENSES_CHANGE_EVENT));
+    window.dispatchEvent(new Event(CLIENTS_CHANGE_EVENT));
+    window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
+    window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
+  }
+}
+
+export function matchesUnit(itemUnit?: OperationalUnit | string, targetUnit?: OperationalUnit | 'ALL'): boolean {
+  const active = targetUnit || getActiveUnit();
+  if (active === 'TODAS' || active === 'ALL') return true;
+  // Todo e qualquer registro existente sem unidade explícita pertence tacitamente a São Paulo (SP)
+  const effective = (itemUnit as OperationalUnit) || 'SP';
+  if (effective === 'TODAS') return true;
+  return effective === active;
+}
+
+// ============================================================
 // Formulários & Operação Store — fonte única de verdade em Produção
 // ============================================================
 export type FieldType =
@@ -39,6 +84,7 @@ export interface InspectionForm {
   fields: FormField[];
   status: 'draft' | 'published';
   color: string;
+  unit?: OperationalUnit;
 }
 
 export const FORMS_CHANGE_EVENT = 'da_forms_changed';
@@ -166,7 +212,7 @@ function getDefaultForms(): InspectionForm[] {
 }
 
 // -------- API pública de Formulários --------
-export function getForms(): InspectionForm[] {
+export function getAllRawForms(): InspectionForm[] {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) return JSON.parse(stored) as InspectionForm[];
@@ -178,13 +224,36 @@ export function getForms(): InspectionForm[] {
   return defaults;
 }
 
+export function getForms(unitFilter?: OperationalUnit | 'ALL'): InspectionForm[] {
+  const all = getAllRawForms();
+  const active = unitFilter || getActiveUnit();
+  if (active === 'TODAS' || unitFilter === 'ALL') return all;
+  return all.filter(f => matchesUnit(f.unit, active));
+}
+
 export function saveForms(forms: InspectionForm[]): void {
-  idbSet(STORAGE_KEY, forms).catch(() => {});
+  const current = getActiveUnit();
+  const all = getAllRawForms();
+  const otherUnitsForms = current === 'TODAS'
+    ? []
+    : all.filter(f => !matchesUnit(f.unit, current));
+
+  const stamped = forms.map(f => ({
+    ...f,
+    unit: f.unit || (current === 'TODAS' ? 'TODAS' : current),
+  }));
+
+  const map = new Map<string, InspectionForm>();
+  otherUnitsForms.forEach(f => map.set(f.id, f));
+  stamped.forEach(f => map.set(f.id, f));
+  const finalForms = Array.from(map.values());
+
+  idbSet(STORAGE_KEY, finalForms).catch(() => {});
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(forms));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(finalForms));
   } catch { /* ignore */ }
   window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
-  pushSyncToServer({ forms, replaceForms: true });
+  pushSyncToServer({ forms: finalForms, replaceForms: true });
 }
 
 // ============================================================
@@ -195,6 +264,7 @@ export interface FormResponse {
   formId: string;
   formName: string;
   category?: string;
+  unit?: OperationalUnit;
   inspectorName: string;
   inspectorSignature?: string;
   submittedAt: string;
@@ -220,17 +290,13 @@ function getDefaultFormResponses(): FormResponse[] {
   return [];
 }
 
-export function getFormResponses(formId?: string): FormResponse[] {
-  if (memoryResponses) {
-    if (formId) return memoryResponses.filter(r => r.formId === formId);
-    return memoryResponses;
-  }
+export function getAllRawFormResponses(): FormResponse[] {
+  if (memoryResponses) return memoryResponses;
   try {
     const stored = localStorage.getItem(RESPONSES_STORAGE_KEY);
     if (stored) {
       const all = (JSON.parse(stored) as FormResponse[]).filter(r => r && r.id !== 'resp_default_001');
       memoryResponses = all;
-      if (formId) return all.filter(r => r.formId === formId);
       return all;
     }
   } catch { /* ignore */ }
@@ -239,8 +305,22 @@ export function getFormResponses(formId?: string): FormResponse[] {
   return defaults;
 }
 
+export function getFormResponses(formId?: string, unitFilter?: OperationalUnit | 'ALL'): FormResponse[] {
+  const all = getAllRawFormResponses();
+  const active = unitFilter || getActiveUnit();
+  const byUnit = (active === 'TODAS' || unitFilter === 'ALL')
+    ? all
+    : all.filter(r => matchesUnit(r.unit, active));
+  if (formId) return byUnit.filter(r => r.formId === formId);
+  return byUnit;
+}
+
 export function saveFormResponse(response: FormResponse): void {
-  const existing = getFormResponses();
+  if (!response.unit) {
+    const current = getActiveUnit();
+    response.unit = current === 'TODAS' ? 'SP' : current;
+  }
+  const existing = getAllRawFormResponses();
   const updated = [response, ...existing.filter(r => r.id !== response.id)];
   memoryResponses = updated;
 
@@ -270,6 +350,7 @@ export interface InspectorExpense {
   valor: number;
   description: string;
   inspectorName: string;
+  unit?: OperationalUnit;
   createdAt: string;
   receipt: boolean;
   receiptUrl?: string;
@@ -279,7 +360,7 @@ export interface InspectorExpense {
 export const EXPENSES_CHANGE_EVENT = 'da_expenses_changed';
 const EXPENSES_STORAGE_KEY = 'da_inspecoes_expenses_prod_v1';
 
-export function getExpenses(): InspectorExpense[] {
+export function getAllRawExpenses(): InspectorExpense[] {
   if (memoryExpenses) return memoryExpenses;
   try {
     const stored = localStorage.getItem(EXPENSES_STORAGE_KEY);
@@ -293,8 +374,19 @@ export function getExpenses(): InspectorExpense[] {
   return [];
 }
 
+export function getExpenses(unitFilter?: OperationalUnit | 'ALL'): InspectorExpense[] {
+  const all = getAllRawExpenses();
+  const active = unitFilter || getActiveUnit();
+  if (active === 'TODAS' || unitFilter === 'ALL') return all;
+  return all.filter(e => matchesUnit(e.unit, active));
+}
+
 export function saveExpense(expense: InspectorExpense): void {
-  const existing = getExpenses();
+  if (!expense.unit) {
+    const current = getActiveUnit();
+    expense.unit = current === 'TODAS' ? 'SP' : current;
+  }
+  const existing = getAllRawExpenses();
   const updated = [expense, ...existing.filter(e => e.id !== expense.id)];
   memoryExpenses = updated;
 
@@ -323,6 +415,7 @@ export interface SystemClient {
   phone: string;
   address?: string;
   activeOvs: number;
+  unit?: OperationalUnit;
   status: 'ativo' | 'inativo';
   createdAt?: string;
 }
@@ -330,7 +423,7 @@ export interface SystemClient {
 export const CLIENTS_CHANGE_EVENT = 'da_clients_changed';
 const CLIENTS_STORAGE_KEY = 'da_inspecoes_clients_prod_v1';
 
-export function getClients(): SystemClient[] {
+export function getAllRawClients(): SystemClient[] {
   if (memoryClients) return memoryClients;
   try {
     const stored = localStorage.getItem(CLIENTS_STORAGE_KEY);
@@ -344,14 +437,39 @@ export function getClients(): SystemClient[] {
   return [];
 }
 
+export function getClients(unitFilter?: OperationalUnit | 'ALL'): SystemClient[] {
+  const all = getAllRawClients();
+  const active = unitFilter || getActiveUnit();
+  if (active === 'TODAS' || unitFilter === 'ALL') return all;
+  return all.filter(c => matchesUnit(c.unit, active));
+}
+
 export function saveClients(clients: SystemClient[], deletedClientIds?: string[]): void {
-  memoryClients = clients;
-  idbSet(CLIENTS_STORAGE_KEY, clients).catch(() => {});
+  const current = getActiveUnit();
+  const all = getAllRawClients();
+  const otherUnitsClients = current === 'TODAS'
+    ? []
+    : all.filter(c => !matchesUnit(c.unit, current));
+
+  const stamped = clients.map(c => ({
+    ...c,
+    unit: c.unit || (current === 'TODAS' ? 'SP' : current),
+  }));
+
+  const map = new Map<string, SystemClient>();
+  otherUnitsClients.forEach(c => map.set(c.id, c));
+  stamped.forEach(c => map.set(c.id, c));
+  if (deletedClientIds && deletedClientIds.length > 0) {
+    deletedClientIds.forEach(id => map.delete(id));
+  }
+  const finalClients = Array.from(map.values());
+  memoryClients = finalClients;
+  idbSet(CLIENTS_STORAGE_KEY, finalClients).catch(() => {});
   try {
-    localStorage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify(clients));
+    localStorage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify(finalClients));
   } catch { /* ignore */ }
   window.dispatchEvent(new Event(CLIENTS_CHANGE_EVENT));
-  pushSyncToServer({ clients, replaceClients: true, deletedClientIds });
+  pushSyncToServer({ clients: finalClients, replaceClients: true, deletedClientIds });
 }
 
 // ============================================================
@@ -366,6 +484,7 @@ export interface ServiceOrder {
   inspectorEmail?: string;
   type: string;
   formId?: string;
+  unit?: OperationalUnit;
   status: 'Concluída' | 'Em Andamento' | 'Agendada' | 'Pendente' | 'Cancelada';
   date: string; // YYYY-MM-DD ou DD/MM/YYYY
   StartTime?: string;
@@ -383,7 +502,7 @@ export interface ServiceOrder {
 export const ORDERS_CHANGE_EVENT = 'da_orders_changed';
 const ORDERS_STORAGE_KEY = 'da_inspecoes_orders_prod_v1';
 
-export function getServiceOrders(): ServiceOrder[] {
+export function getAllRawServiceOrders(): ServiceOrder[] {
   if (memoryOrders) return memoryOrders;
   try {
     const stored = localStorage.getItem(ORDERS_STORAGE_KEY);
@@ -397,18 +516,47 @@ export function getServiceOrders(): ServiceOrder[] {
   return [];
 }
 
+export function getServiceOrders(unitFilter?: OperationalUnit | 'ALL'): ServiceOrder[] {
+  const all = getAllRawServiceOrders();
+  const active = unitFilter || getActiveUnit();
+  if (active === 'TODAS' || unitFilter === 'ALL') return all;
+  return all.filter(o => matchesUnit(o.unit, active));
+}
+
 export function saveServiceOrders(orders: ServiceOrder[], deletedOrderIds?: string[]): void {
-  memoryOrders = orders;
-  idbSet(ORDERS_STORAGE_KEY, orders).catch(() => {});
+  const current = getActiveUnit();
+  const all = getAllRawServiceOrders();
+  const otherUnitsOrders = current === 'TODAS'
+    ? []
+    : all.filter(o => !matchesUnit(o.unit, current));
+
+  const stamped = orders.map(o => ({
+    ...o,
+    unit: o.unit || (current === 'TODAS' ? 'SP' : current),
+  }));
+
+  const map = new Map<string, ServiceOrder>();
+  otherUnitsOrders.forEach(o => map.set(o.id, o));
+  stamped.forEach(o => map.set(o.id, o));
+  if (deletedOrderIds && deletedOrderIds.length > 0) {
+    deletedOrderIds.forEach(id => map.delete(id));
+  }
+  const finalOrders = Array.from(map.values());
+  memoryOrders = finalOrders;
+  idbSet(ORDERS_STORAGE_KEY, finalOrders).catch(() => {});
   try {
-    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(finalOrders));
   } catch { /* ignore */ }
   window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
-  pushSyncToServer({ orders, replaceOrders: true, deletedOrderIds });
+  pushSyncToServer({ orders: finalOrders, replaceOrders: true, deletedOrderIds });
 }
 
 export function upsertServiceOrder(order: ServiceOrder): void {
-  const existing = getServiceOrders();
+  if (!order.unit) {
+    const current = getActiveUnit();
+    order.unit = current === 'TODAS' ? 'SP' : current;
+  }
+  const existing = getAllRawServiceOrders();
   const updated = [order, ...existing.filter(o => o.id !== order.id && o.code !== order.code)];
   saveServiceOrders(updated);
 }
@@ -428,6 +576,7 @@ export interface SystemUser {
   role: 'gestor' | 'financeiro' | 'inspetor' | 'cliente';
   status: 'ativo' | 'inativo';
   company?: string;
+  unit?: OperationalUnit;
   mustChangePassword: boolean;
   passwordChangedAt?: string;
   updatedAt?: number;
@@ -443,6 +592,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: MASTER_DEV_EMAIL,
     password: MASTER_DEV_PASSWORD,
     role: 'gestor',
+    unit: 'TODAS',
     status: 'ativo',
     mustChangePassword: false,
     updatedAt: 1,
@@ -453,6 +603,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: 'bruno.ribeiro@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'inspetor',
+    unit: 'SP',
     status: 'ativo',
     mustChangePassword: true,
     updatedAt: 1792782362978,
@@ -463,6 +614,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: 'yuri.duarte@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'gestor',
+    unit: 'SP',
     status: 'ativo',
     mustChangePassword: true,
     updatedAt: 1793041336685,
@@ -473,6 +625,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: 'contato@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'gestor',
+    unit: 'SP',
     status: 'ativo',
     mustChangePassword: true,
     updatedAt: 1792782317781,
@@ -483,6 +636,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: 'fabio.reis@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'gestor',
+    unit: 'SP',
     status: 'ativo',
     mustChangePassword: true,
     updatedAt: 1792782337473,
@@ -493,6 +647,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: 'inspetor@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'inspetor',
+    unit: 'SP',
     status: 'ativo',
     mustChangePassword: true,
     updatedAt: 0,
@@ -503,8 +658,44 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     email: 'admin@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'gestor',
+    unit: 'SP',
     status: 'ativo',
     mustChangePassword: false,
+    updatedAt: 0,
+  },
+  // Usuários Operacionais de Minas Gerais (MG)
+  {
+    id: 'usr_gestor_mg',
+    name: 'Gestor Minas Gerais',
+    email: 'gestor.mg@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'gestor',
+    unit: 'MG',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_inspetor_mg',
+    name: 'Inspetor Minas Gerais',
+    email: 'inspetor.mg@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'MG',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_cliente_mg',
+    name: 'Cliente Mineração MG',
+    email: 'cliente.mg@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'cliente',
+    unit: 'MG',
+    company: 'Vale S.A. / CSN Polo MG',
+    status: 'ativo',
+    mustChangePassword: true,
     updatedAt: 0,
   },
 ];
@@ -558,6 +749,7 @@ export function mergeSystemUsersList(existing: SystemUser[] = [], incoming: Syst
       email: MASTER_DEV_EMAIL,
       password: MASTER_DEV_PASSWORD,
       role: 'gestor',
+      unit: 'TODAS',
       status: 'ativo',
       mustChangePassword: false,
       updatedAt: Math.max(Number(prev?.updatedAt) || 0, 1),
@@ -567,7 +759,7 @@ export function mergeSystemUsersList(existing: SystemUser[] = [], incoming: Syst
   return Array.from(map.values());
 }
 
-export function getSystemUsers(): SystemUser[] {
+export function getAllRawSystemUsers(): SystemUser[] {
   if (memoryUsers && memoryUsers.length > 0) {
     return memoryUsers;
   }
@@ -589,15 +781,47 @@ export function getSystemUsers(): SystemUser[] {
   return DEFAULT_SYSTEM_USERS;
 }
 
+export function getSystemUsers(unitFilter?: OperationalUnit | 'ALL'): SystemUser[] {
+  const all = getAllRawSystemUsers();
+  const active = unitFilter || getActiveUnit();
+  if (active === 'TODAS' || unitFilter === 'ALL') return all;
+  return all.filter(u => {
+    if (u.email?.trim().toLowerCase() === MASTER_DEV_EMAIL) return true;
+    return matchesUnit(u.unit, active);
+  });
+}
+
 export function saveSystemUsers(users: SystemUser[], replaceOnServer = true, deletedUserIds?: string[]): void {
-  memoryUsers = users;
+  const current = getActiveUnit();
+  const all = getAllRawSystemUsers();
+  const otherUnitsUsers = current === 'TODAS'
+    ? []
+    : all.filter(u => u.email?.trim().toLowerCase() !== MASTER_DEV_EMAIL && !matchesUnit(u.unit, current));
+
+  const stamped = users.map(u => ({
+    ...u,
+    unit: u.unit || (u.email?.trim().toLowerCase() === MASTER_DEV_EMAIL ? 'TODAS' : (current === 'TODAS' ? 'SP' : current)),
+  }));
+
+  const map = new Map<string, SystemUser>();
+  otherUnitsUsers.forEach(u => map.set(u.email ? u.email.trim().toLowerCase() : String(u.id), u));
+  stamped.forEach(u => map.set(u.email ? u.email.trim().toLowerCase() : String(u.id), u));
+  if (deletedUserIds && deletedUserIds.length > 0) {
+    deletedUserIds.forEach(id => {
+      for (const [k, v] of map.entries()) {
+        if (String(v.id) === String(id)) map.delete(k);
+      }
+    });
+  }
+  const finalUsers = Array.from(map.values());
+  memoryUsers = finalUsers;
   try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(finalUsers));
   } catch {
     // ignore
   }
   window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
-  pushSyncToServer({ users, replaceUsers: replaceOnServer, deletedUserIds });
+  pushSyncToServer({ users: finalUsers, replaceUsers: replaceOnServer, deletedUserIds });
 }
 
 export function findSystemUserByEmail(emailOrUsername: string): SystemUser | undefined {
@@ -610,12 +834,13 @@ export function findSystemUserByEmail(emailOrUsername: string): SystemUser | und
       email: MASTER_DEV_EMAIL,
       password: MASTER_DEV_PASSWORD,
       role: 'gestor',
+      unit: 'TODAS',
       status: 'ativo',
       mustChangePassword: false,
       updatedAt: 1,
     };
   }
-  const allUsers = getSystemUsers();
+  const allUsers = getAllRawSystemUsers();
   // 1. Busca por correspondência exata de e-mail ou prefixo de login (antes do @)
   const exact = allUsers.find(u => {
     const uEmail = (u.email || '').trim().toLowerCase();
@@ -763,6 +988,7 @@ async function syncToSupabase(payload: {
         form_id: r.formId,
         form_name: r.formName,
         category: r.category || 'Geral',
+        unit: r.unit || 'SP',
         inspector_name: r.inspectorName,
         inspector_signature: r.inspectorSignature || null,
         submitted_at: r.submittedAt,
@@ -779,6 +1005,7 @@ async function syncToSupabase(payload: {
         category: e.category,
         valor: e.valor,
         description: e.description || '',
+        unit: e.unit || 'SP',
         inspector_name: e.inspectorName,
         receipt: !!e.receipt,
         receipt_url: e.receiptUrl || null,
@@ -798,6 +1025,7 @@ async function syncToSupabase(payload: {
         inspector_email: o.inspectorEmail || null,
         type: o.type || 'Inspeção',
         form_id: o.formId || null,
+        unit: o.unit || 'SP',
         status: o.status,
         date: o.date,
         start_time: o.StartTime || null,
@@ -823,6 +1051,7 @@ async function syncToSupabase(payload: {
         phone: c.phone || null,
         address: c.address || null,
         active_ovs: c.activeOvs || 0,
+        unit: c.unit || 'SP',
         status: c.status || 'ativo',
         updated_at: new Date().toISOString(),
       }));
@@ -834,6 +1063,7 @@ async function syncToSupabase(payload: {
         name: f.name,
         description: f.description || '',
         category: f.category || 'Geral',
+        unit: f.unit || 'TODAS',
         status: f.status || 'published',
         color: f.color || 'blue',
         fields: f.fields || [],
@@ -865,6 +1095,7 @@ async function syncFromSupabase(): Promise<boolean> {
         formId: r.form_id,
         formName: r.form_name,
         category: r.category,
+        unit: (r.unit as OperationalUnit) || 'SP',
         inspectorName: r.inspector_name,
         inspectorSignature: r.inspector_signature,
         submittedAt: r.submitted_at,
@@ -881,6 +1112,7 @@ async function syncFromSupabase(): Promise<boolean> {
         category: e.category,
         valor: Number(e.valor) || 0,
         description: e.description || '',
+        unit: (e.unit as OperationalUnit) || 'SP',
         inspectorName: e.inspector_name,
         createdAt: e.created_at,
         receipt: !!e.receipt,
@@ -900,6 +1132,7 @@ async function syncFromSupabase(): Promise<boolean> {
         inspectorEmail: o.inspector_email,
         type: o.type,
         formId: o.form_id,
+        unit: (o.unit as OperationalUnit) || 'SP',
         status: o.status,
         date: o.date,
         StartTime: o.start_time,
@@ -925,6 +1158,7 @@ async function syncFromSupabase(): Promise<boolean> {
         phone: c.phone,
         address: c.address,
         activeOvs: Number(c.active_ovs) || 0,
+        unit: (c.unit as OperationalUnit) || 'SP',
         status: c.status,
         createdAt: c.created_at,
       }));
@@ -937,6 +1171,7 @@ async function syncFromSupabase(): Promise<boolean> {
         name: f.name,
         description: f.description || '',
         category: f.category || 'Geral',
+        unit: (f.unit as OperationalUnit) || 'TODAS',
         createdAt: f.created_at,
         fields: f.fields || [],
         status: f.status || 'published',
@@ -1022,16 +1257,16 @@ export async function syncFromServer(): Promise<boolean> {
           return !su || luRank > getUserRank(su);
         });
 
-        if (((!data.forms || data.forms.length === 0) && getForms().length > 0) || hasNewerLocalUser || serverUsers.length === 0) {
+        if (((!data.forms || data.forms.length === 0) && getAllRawForms().length > 0) || hasNewerLocalUser || serverUsers.length === 0) {
           await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              forms: getForms(),
-              responses: getFormResponses(),
-              expenses: getExpenses(),
-              clients: getClients(),
-              orders: getServiceOrders(),
+              forms: getAllRawForms(),
+              responses: getAllRawFormResponses(),
+              expenses: getAllRawExpenses(),
+              clients: getAllRawClients(),
+              orders: getAllRawServiceOrders(),
               users: localUsers,
             }),
           });
@@ -1049,9 +1284,10 @@ function applyServerSyncData(data: any): void {
   if (!data) return;
 
   if (Array.isArray(data.forms) && data.forms.length > 0) {
-    idbSet(STORAGE_KEY, data.forms).catch(() => {});
+    const rawForms = data.forms.map((f: any) => ({ ...f, unit: f.unit || 'TODAS' }));
+    idbSet(STORAGE_KEY, rawForms).catch(() => {});
     const currentStr = localStorage.getItem(STORAGE_KEY);
-    const nextStr = JSON.stringify(data.forms);
+    const nextStr = JSON.stringify(rawForms);
     if (currentStr !== nextStr) {
       try { localStorage.setItem(STORAGE_KEY, nextStr); } catch { /* ignore */ }
       window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
@@ -1075,13 +1311,13 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.responses)) {
-    const localResponses = getFormResponses();
+    const localResponses = getAllRawFormResponses();
     const map = new Map<string, FormResponse>();
     for (const r of localResponses) {
-      if (r && r.id !== 'resp_default_001') map.set(r.id, r);
+      if (r && r.id !== 'resp_default_001') map.set(r.id, { ...r, unit: r.unit || 'SP' });
     }
     for (const r of data.responses) {
-      if (r && r.id !== 'resp_default_001') map.set(r.id, r);
+      if (r && r.id !== 'resp_default_001') map.set(r.id, { ...r, unit: r.unit || 'SP' });
     }
     const merged = Array.from(map.values()).sort(
       (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
@@ -1104,10 +1340,10 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.expenses)) {
-    const localExpenses = getExpenses();
+    const localExpenses = getAllRawExpenses();
     const map = new Map<string, InspectorExpense>();
-    for (const e of localExpenses) map.set(e.id, e);
-    for (const e of data.expenses) map.set(e.id, e);
+    for (const e of localExpenses) map.set(e.id, { ...e, unit: e.unit || 'SP' });
+    for (const e of data.expenses) map.set(e.id, { ...e, unit: e.unit || 'SP' });
     const merged = Array.from(map.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -1129,10 +1365,10 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.clients)) {
-    const localClients = getClients();
+    const localClients = getAllRawClients();
     const map = new Map<string, SystemClient>();
-    for (const c of localClients) map.set(c.id, c);
-    for (const c of data.clients) map.set(c.id, c);
+    for (const c of localClients) map.set(c.id, { ...c, unit: c.unit || 'SP' });
+    for (const c of data.clients) map.set(c.id, { ...c, unit: c.unit || 'SP' });
     const merged = Array.from(map.values());
     const prevCount = memoryClients ? memoryClients.length : 0;
     memoryClients = merged;
@@ -1152,10 +1388,10 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.orders)) {
-    const localOrders = getServiceOrders();
+    const localOrders = getAllRawServiceOrders();
     const map = new Map<string, ServiceOrder>();
-    for (const o of localOrders) map.set(o.id, o);
-    for (const o of data.orders) map.set(o.id, o);
+    for (const o of localOrders) map.set(o.id, { ...o, unit: o.unit || 'SP' });
+    for (const o of data.orders) map.set(o.id, { ...o, unit: o.unit || 'SP' });
     const merged = Array.from(map.values());
     const prevCount = memoryOrders ? memoryOrders.length : 0;
     memoryOrders = merged;

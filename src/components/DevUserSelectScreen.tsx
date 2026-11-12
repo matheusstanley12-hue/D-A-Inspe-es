@@ -9,13 +9,21 @@ interface DevUserSelectScreenProps {
 }
 
 export default function DevUserSelectScreen({ onSelectUser, onLogout }: DevUserSelectScreenProps) {
-  const [users, setUsers] = useState<SystemUser[]>(() => getSystemUsers());
+  const [users, setUsers] = useState<SystemUser[]>(() => getSystemUsers('ALL'));
+  const [unitFilter, setUnitFilter] = useState<'ALL' | 'SP' | 'MG'>('ALL');
 
   useEffect(() => {
-    const handleUpdate = () => setUsers(getSystemUsers());
+    const handleUpdate = () => setUsers(getSystemUsers('ALL'));
     window.addEventListener(USERS_CHANGE_EVENT, handleUpdate);
     return () => window.removeEventListener(USERS_CHANGE_EVENT, handleUpdate);
   }, []);
+
+  const filteredUsers = users.filter(u => {
+    if (unitFilter === 'ALL') return true;
+    if (u.email?.trim().toLowerCase() === MASTER_DEV_EMAIL) return true;
+    const unit = u.unit || 'SP';
+    return unit === unitFilter || unit === 'TODAS';
+  });
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center relative bg-gradient-to-br from-[#06101e] via-[#0a192f] to-[#040b15] p-3 sm:p-5 select-none overflow-y-auto">
@@ -47,22 +55,52 @@ export default function DevUserSelectScreen({ onSelectUser, onLogout }: DevUserS
           </div>
         </div>
 
-        {/* Instrução */}
-        <div className="py-3">
-          <p className="text-xs font-bold text-slate-300">
-            Selecione qual usuário deseja visualizar no aplicativo:
-          </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Ao clicar, o aplicativo carregará instantaneamente a tela e os dados do usuário selecionado.
-          </p>
+        {/* Instrução e Filtro de Unidade */}
+        <div className="py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-slate-200">
+                Selecione qual usuário deseja visualizar:
+              </p>
+              <p className="text-[10px] text-slate-400">
+                Alterne instantaneamente entre os perfis e unidades
+              </p>
+            </div>
+
+            {/* Tabs de Filtro de Unidade */}
+            <div className="flex items-center bg-[#071325] p-1 rounded-xl border border-slate-800 text-[10px] font-black">
+              <button
+                type="button"
+                onClick={() => setUnitFilter('ALL')}
+                className={`px-2 py-0.5 rounded-lg transition-all ${unitFilter === 'ALL' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                Todos
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnitFilter('SP')}
+                className={`px-2 py-0.5 rounded-lg transition-all ${unitFilter === 'SP' ? 'bg-[#0066cc] text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                SP
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnitFilter('MG')}
+                className={`px-2 py-0.5 rounded-lg transition-all ${unitFilter === 'MG' ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                MG
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Lista de Usuários Disponíveis */}
         <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 custom-scrollbar my-1">
-          {users.map((u) => {
+          {filteredUsers.map((u) => {
             const isMaster = u.email.trim().toLowerCase() === MASTER_DEV_EMAIL;
             const isInspetor = u.role === 'inspetor';
             const isCliente = u.role === 'cliente';
+            const userUnit = u.unit || (isMaster ? 'TODAS' : 'SP');
 
             return (
               <div
@@ -94,13 +132,21 @@ export default function DevUserSelectScreen({ onSelectUser, onLogout }: DevUserS
                   </div>
 
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-xs sm:text-sm font-bold text-white truncate">
                         {u.name}
                       </span>
-                      {isMaster && (
+                      {isMaster ? (
                         <span className="text-[9px] font-black uppercase px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded">
                           Meu Usuário
+                        </span>
+                      ) : userUnit === 'MG' ? (
+                        <span className="text-[8.5px] font-black uppercase px-1.5 py-0.5 bg-red-600/30 text-red-300 border border-red-500/40 rounded">
+                          Polo MG
+                        </span>
+                      ) : (
+                        <span className="text-[8.5px] font-black uppercase px-1.5 py-0.5 bg-blue-600/30 text-blue-300 border border-blue-500/40 rounded">
+                          Polo SP
                         </span>
                       )}
                     </div>
@@ -108,7 +154,7 @@ export default function DevUserSelectScreen({ onSelectUser, onLogout }: DevUserS
                       {u.email}
                     </p>
                     <span className="text-[10px] text-blue-300/80 font-medium">
-                      {isInspetor ? '📱 Entrar no APK do Inspetor' : isCliente ? '🌐 Entrar no Portal do Cliente' : '💻 Entrar no Painel do Gestor'}
+                      {isInspetor ? '📱 Entrar no APK do Inspetor' : isCliente ? `🌐 Entrar no Portal do Cliente (${userUnit})` : `💻 Entrar no Painel do Gestor (${userUnit})`}
                     </span>
                   </div>
                 </div>
