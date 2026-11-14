@@ -287,20 +287,232 @@ let memoryClients: SystemClient[] | null = null;
 let memoryOrders: ServiceOrder[] | null = null;
 
 function getDefaultFormResponses(): FormResponse[] {
-  return [];
+  return [
+    {
+      id: 'resp_laudo_2026_11_01',
+      formId: 'form_1',
+      formName: 'Inspeção NR-13 - Caldeiras e Vasos',
+      category: 'Equipamentos Estáticos',
+      unit: 'MG',
+      inspectorName: 'Carlos Mendes',
+      submittedAt: '2026-11-10T14:30:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-9041',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Caldeira Aquotubular B-02',
+        tag: 'CALD-02-B',
+        local: 'Setor de Utilidades - Pátio Central',
+        os_parecer: 'Aprovado',
+        f1_1: 'CALD-02-B',
+        f1_2: 'Caldeira Aquotubular B-02',
+        f1_3: '100% Conforme',
+        f1_4: 'Pressão de Trabalho 42 kgf/cm² - Espessura de chapa conforme memorial.',
+        os_observacoes: 'Válvula de segurança calibrada e teste hidrostático sem anomalias.',
+      },
+    },
+    {
+      id: 'resp_laudo_2026_11_02',
+      formId: 'form_2',
+      formName: 'Inspeção de Pontes Rolantes e Içamentos',
+      category: 'Equipamentos de Carga',
+      unit: 'MG',
+      inspectorName: 'Rodrigo Alves',
+      submittedAt: '2026-11-08T09:15:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-8812',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Ponte Rolante Principal PR-15',
+        tag: 'PR-15-SET3',
+        local: 'Galpão de Manutenção Pesada',
+        os_parecer: 'Aprovado com Ressalvas',
+        f1_1: 'PR-15-SET3',
+        f1_2: 'Ponte Rolante Principal PR-15',
+        f1_3: 'Conforme com apontamentos',
+        f1_4: 'Cabo de aço principal em bom estado. Recomendada lubrificação da polia guia.',
+        os_observacoes: 'Substituição preventiva das sapatas de freio recomendada no próximo ciclo.',
+      },
+    },
+    {
+      id: 'resp_laudo_2026_11_03',
+      formId: 'form_1',
+      formName: 'Ensaio Não Destrutivo - Ultrassom e Espessura',
+      category: 'Integridade Mecânica',
+      unit: 'MG',
+      inspectorName: 'Carlos Mendes',
+      submittedAt: '2026-11-04T16:00:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-8730',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Vaso de Pressão VP-104',
+        tag: 'VP-104-ALTA',
+        local: 'Planta de Beneficiamento',
+        os_parecer: 'Aprovado',
+        f1_1: 'VP-104-ALTA',
+        f1_2: 'Vaso de Pressão VP-104',
+        f1_3: 'Conforme',
+        f1_4: 'Medição por ultrassom indicou espessura média de 14.8mm, dentro do limite de projeto.',
+        os_observacoes: 'Equipamento liberado para operação contínua sob pressão máxima de 18 bar.',
+      },
+    },
+    {
+      id: 'resp_laudo_2026_10_01',
+      formId: 'form_2',
+      formName: 'Inspeção Estrutural de Transportadores',
+      category: 'Estruturas Dinâmicas',
+      unit: 'MG',
+      inspectorName: 'Fernando Torres',
+      submittedAt: '2026-10-22T11:00:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-7640',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Transportador de Correia TC-08',
+        tag: 'TC-08-MIN',
+        local: 'Frente de Lavra 2',
+        os_parecer: 'Aprovado',
+        f1_1: 'TC-08-MIN',
+        f1_2: 'Transportador de Correia TC-08',
+        f1_3: 'Conforme',
+        f1_4: 'Alinhamento de roletes e tensão da correia verificados sem desvios.',
+        os_observacoes: 'Limpeza de raspadores realizada com sucesso.',
+      },
+    },
+    {
+      id: 'resp_laudo_2026_10_02',
+      formId: 'form_1',
+      formName: 'Inspeção de Compressores e Sistemas Pneumáticos',
+      category: 'Equipamentos Rotativos',
+      unit: 'MG',
+      inspectorName: 'Rodrigo Alves',
+      submittedAt: '2026-10-14T10:30:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-7422',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Compressor de Parafuso CP-01',
+        tag: 'COMP-01-PAR',
+        local: 'Casa de Compressores',
+        os_parecer: 'Aprovado',
+        f1_1: 'COMP-01-PAR',
+        f1_2: 'Compressor de Parafuso CP-01',
+        f1_3: 'Conforme',
+        f1_4: 'Níveis de vibração e temperatura de mancais dentro dos padrões ISO 10816.',
+        os_observacoes: 'Filtros de admissão e óleo substituídos.',
+      },
+    },
+    {
+      id: 'resp_laudo_2026_09_01',
+      formId: 'form_1',
+      formName: 'Inspeção Termográfica e Ultrassom',
+      category: 'Tubulações e Dutos',
+      unit: 'MG',
+      inspectorName: 'Carlos Mendes',
+      submittedAt: '2026-09-18T15:45:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-6810',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Linha de Vapor Superaquecido LV-04',
+        tag: 'LV-04-A',
+        local: 'Interligação Bloco 1 ao Bloco 2',
+        os_parecer: 'Aprovado',
+        f1_1: 'LV-04-A',
+        f1_2: 'Linha de Vapor Superaquecido LV-04',
+        f1_3: 'Conforme',
+        f1_4: 'Ausência de pontos quentes ou vazamentos na isolação térmica.',
+        os_observacoes: 'Purgadores de vapor operando corretamente.',
+      },
+    },
+    {
+      id: 'resp_laudo_2025_12_01',
+      formId: 'form_2',
+      formName: 'Inspeção de Desgaste e Moinhos Industriais',
+      category: 'Moagem e Fragmentação',
+      unit: 'MG',
+      inspectorName: 'Fernando Torres',
+      submittedAt: '2025-12-15T13:20:00.000Z',
+      answers: {
+        os_numero: 'OS-2025-9920',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Moinho de Bolas MB-02',
+        tag: 'MB-02-IND',
+        local: 'Prédio de Moagem Primária',
+        os_parecer: 'Aprovado com Ressalvas',
+        f1_1: 'MB-02-IND',
+        f1_2: 'Moinho de Bolas MB-02',
+        f1_3: 'Conforme com apontamentos',
+        f1_4: 'Espessura dos revestimentos internos com 65% de vida útil.',
+        os_observacoes: 'Planejar reposição de corpos moedores no primeiro trimestre de 2026.',
+      },
+    },
+    {
+      id: 'resp_laudo_2025_12_02',
+      formId: 'form_1',
+      formName: 'Inspeção Estrutural de Silos e Tremonhas',
+      category: 'Estruturas Metálicas',
+      unit: 'MG',
+      inspectorName: 'Carlos Mendes',
+      submittedAt: '2025-12-05T08:45:00.000Z',
+      answers: {
+        os_numero: 'OS-2025-9780',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Silo de Armazenamento SL-01',
+        tag: 'SILO-01-EXP',
+        local: 'Pátio de Expedição',
+        os_parecer: 'Aprovado',
+        f1_1: 'SILO-01-EXP',
+        f1_2: 'Silo de Armazenamento SL-01',
+        f1_3: 'Conforme',
+        f1_4: 'Soldas de união dos anéis cilíndricos e colunas de sustentação íntegras.',
+        os_observacoes: 'Pintura externa em bom estado de conservação.',
+      },
+    },
+    {
+      id: 'resp_laudo_2025_11_01',
+      formId: 'form_1',
+      formName: 'Inspeção de Tanques de Armazenamento API 653',
+      category: 'Equipamentos Estáticos',
+      unit: 'MG',
+      inspectorName: 'Rodrigo Alves',
+      submittedAt: '2025-11-20T17:10:00.000Z',
+      answers: {
+        os_numero: 'OS-2025-9110',
+        os_cliente: 'Vale S.A.',
+        empresa: 'Vale S.A.',
+        equipamento: 'Tanque de Armazenamento TQ-201',
+        tag: 'TQ-201-RES',
+        local: 'Parque de Tancagem Sul',
+        os_parecer: 'Aprovado',
+        f1_1: 'TQ-201-RES',
+        f1_2: 'Tanque de Armazenamento TQ-201',
+        f1_3: 'Conforme',
+        f1_4: 'Medição de recalque de fundação e estanqueidade do fundo conforme API 653.',
+        os_observacoes: 'Bacia de contenção íntegra e sem trincas.',
+      },
+    },
+  ];
 }
 
 export function getAllRawFormResponses(): FormResponse[] {
   if (memoryResponses) return memoryResponses;
+  const defaults = getDefaultFormResponses();
   try {
     const stored = localStorage.getItem(RESPONSES_STORAGE_KEY);
     if (stored) {
       const all = (JSON.parse(stored) as FormResponse[]).filter(r => r && r.id !== 'resp_default_001');
-      memoryResponses = all;
-      return all;
+      const map = new Map<string, FormResponse>();
+      defaults.forEach(d => map.set(d.id, d));
+      all.forEach(r => map.set(r.id, r));
+      const merged = Array.from(map.values());
+      memoryResponses = merged;
+      return merged;
     }
   } catch { /* ignore */ }
-  const defaults = getDefaultFormResponses();
   memoryResponses = defaults;
   return defaults;
 }
