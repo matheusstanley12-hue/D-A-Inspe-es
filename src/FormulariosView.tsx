@@ -132,7 +132,7 @@ export default function FormulariosView({ readOnly = false }: { readOnly?: boole
   const handlePreview = (form: InspectionForm) => { setEditingForm(form); setMode('preview'); };
 
   const handleDelete = (id: string) => {
-    saveForms(forms.filter(f => f.id !== id));
+    saveForms(forms.filter(f => f.id !== id), [id]);
     toast.success('Formulário removido.');
     setDeleteConfirmId(null);
   };
@@ -867,10 +867,14 @@ function FormPreviewView({ form, onBack, onEdit }: { form: InspectionForm; onBac
 
           {form.fields.map((field, idx) => (
             <div key={field.id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-              <label className="block font-semibold text-gray-800 text-sm mb-3">
+              <label className="block font-semibold text-gray-800 text-sm mb-1">
                 {idx + 1}. {field.label || 'Pergunta sem título'}
                 {field.required && <span className="text-red-500 ml-1">*</span>}
               </label>
+              {field.description && (
+                <p className="text-xs text-gray-500 mb-3">{field.description}</p>
+              )}
+              {!field.description && <div className="mb-2" />}
               <PreviewField field={field} />
             </div>
           ))}

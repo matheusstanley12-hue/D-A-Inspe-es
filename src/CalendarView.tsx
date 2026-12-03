@@ -102,8 +102,8 @@ export default function CalendarView({ onNavigate }: { onNavigate?: (menu: strin
         <div className="flex items-center gap-3">
           <button 
             onClick={() => {
-              onNavigate?.('RelatoriosGerenciais');
-              toast.success('Direcionando para Relatórios Gerenciais.');
+              onNavigate?.('Indicadores');
+              toast.success('Direcionando para Relatório Gerencial de Indicadores.');
             }}
             className="bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-gray-50 shadow-xs transition-colors flex items-center cursor-pointer"
           >
@@ -114,69 +114,97 @@ export default function CalendarView({ onNavigate }: { onNavigate?: (menu: strin
 
       {/* Premium KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
-        <div className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md transition-shadow">
+        <div 
+          onClick={() => {
+            onNavigate?.('Relatorios');
+            toast.success('Abrindo Relatórios Técnicos.');
+          }}
+          className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md hover:border-blue-300 transition-all cursor-pointer"
+          title="Ver Laudos e Relatórios Concluídos"
+        >
           <div className="absolute top-0 right-0 w-24 h-24 bg-blue-50 rounded-bl-full -mr-4 -mt-4 transition-transform group-hover:scale-110"></div>
           <div className="flex justify-between items-start relative z-10">
             <div>
               <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Total Executado</p>
-              <h3 className="text-3xl font-black text-gray-900">{totalConcluidas}</h3>
+              <h3 className="text-3xl font-black text-gray-900 group-hover:text-blue-600 transition-colors">{totalConcluidas}</h3>
               <div className="flex items-center mt-2 text-emerald-600 text-xs font-bold">
                 <ArrowUpRight size={14} className="mr-1" />
                 <span>Laudos e O.S. Concluídas</span>
               </div>
             </div>
-            <div className="w-12 h-12 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-200">
+            <div className="w-12 h-12 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-200 group-hover:scale-105 transition-transform">
               <TrendingUp size={24} />
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md transition-shadow">
+        <div 
+          onClick={() => {
+            onNavigate?.('Ordens');
+            toast.success('Abrindo Ordens de Serviço.');
+          }}
+          className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md hover:border-emerald-300 transition-all cursor-pointer"
+          title="Ver Ordens em Andamento no Campo"
+        >
           <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-bl-full -mr-4 -mt-4 transition-transform group-hover:scale-110"></div>
           <div className="flex justify-between items-start relative z-10">
             <div>
               <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Em Atendimento</p>
-              <h3 className="text-3xl font-black text-gray-900">{totalEmAndamento}</h3>
+              <h3 className="text-3xl font-black text-gray-900 group-hover:text-emerald-600 transition-colors">{totalEmAndamento}</h3>
               <div className="flex items-center mt-2 text-blue-600 text-xs font-bold">
                 <Activity size={14} className="mr-1" />
                 <span>Equipes em campo agora</span>
               </div>
             </div>
-            <div className="w-12 h-12 rounded-xl bg-emerald-500 flex items-center justify-center text-white shadow-lg shadow-emerald-200">
+            <div className="w-12 h-12 rounded-xl bg-emerald-500 flex items-center justify-center text-white shadow-lg shadow-emerald-200 group-hover:scale-105 transition-transform">
               <CheckCircle size={24} />
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md transition-shadow">
+        <div 
+          onClick={() => {
+            onNavigate?.('Clientes');
+            toast.success('Abrindo Gestão de Clientes.');
+          }}
+          className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md hover:border-purple-300 transition-all cursor-pointer"
+          title="Ver Clientes e Empresas Parceiras"
+        >
           <div className="absolute top-0 right-0 w-24 h-24 bg-purple-50 rounded-bl-full -mr-4 -mt-4 transition-transform group-hover:scale-110"></div>
           <div className="flex justify-between items-start relative z-10">
             <div>
               <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Clientes Cadastrados</p>
-              <h3 className="text-3xl font-black text-gray-900">{totalClientes}</h3>
+              <h3 className="text-3xl font-black text-gray-900 group-hover:text-purple-600 transition-colors">{totalClientes}</h3>
               <div className="flex items-center mt-2 text-purple-600 text-xs font-bold">
                 <Users size={14} className="mr-1" />
                 <span>Empresas parceiras ativas</span>
               </div>
             </div>
-            <div className="w-12 h-12 rounded-xl bg-purple-600 flex items-center justify-center text-white shadow-lg shadow-purple-200">
+            <div className="w-12 h-12 rounded-xl bg-purple-600 flex items-center justify-center text-white shadow-lg shadow-purple-200 group-hover:scale-105 transition-transform">
               <Users size={24} />
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md transition-shadow">
+        <div 
+          onClick={() => {
+            onNavigate?.('Inspetores');
+            toast.success('Abrindo Gestão de Inspetores & GPS.');
+          }}
+          className="bg-white rounded-2xl shadow-xs border border-gray-100 p-6 relative overflow-hidden group hover:shadow-md hover:border-amber-300 transition-all cursor-pointer"
+          title="Ver Inspetores e Rastreamento de Campo"
+        >
           <div className="absolute top-0 right-0 w-24 h-24 bg-amber-50 rounded-bl-full -mr-4 -mt-4 transition-transform group-hover:scale-110"></div>
           <div className="flex justify-between items-start relative z-10">
             <div>
               <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Inspetores Ativos</p>
-              <h3 className="text-3xl font-black text-gray-900">{totalInspetores}</h3>
+              <h3 className="text-3xl font-black text-gray-900 group-hover:text-amber-600 transition-colors">{totalInspetores}</h3>
               <div className="flex items-center mt-2 text-amber-600 text-xs font-bold">
                 <Map size={14} className="mr-1" />
                 <span>Profissionais com app</span>
               </div>
             </div>
-            <div className="w-12 h-12 rounded-xl bg-amber-500 flex items-center justify-center text-white shadow-lg shadow-amber-200">
+            <div className="w-12 h-12 rounded-xl bg-amber-500 flex items-center justify-center text-white shadow-lg shadow-amber-200 group-hover:scale-105 transition-transform">
               <Activity size={24} />
             </div>
           </div>

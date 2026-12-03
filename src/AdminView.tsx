@@ -412,6 +412,28 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
               >
                 <BarChart2 size={15} className="mr-1.5 sm:mr-2 shrink-0" /> Relatórios
               </button>
+
+              <button 
+                onClick={() => selectMenu(activeUnit === 'MG' ? 'VisaoClienteMG' : 'VisaoClienteSP')}
+                className={`flex px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold items-center transition-all ${
+                  activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente'
+                    ? 'bg-[#0066cc] text-white shadow-md' 
+                    : isDarkMode 
+                      ? 'text-gray-300 hover:text-white hover:bg-gray-800' 
+                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`}
+                title="Visualizar Portal do Cliente"
+              >
+                <Users size={15} className="mr-1.5 sm:mr-2 shrink-0" />
+                <span>Portal Cliente</span>
+                <span className={`ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-black ${
+                  activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente'
+                    ? 'bg-white/20 text-white'
+                    : activeUnit === 'MG' ? 'bg-red-500/20 text-red-600 dark:text-red-400' : 'bg-amber-400/20 text-amber-700 dark:text-amber-400'
+                }`}>
+                  {activeUnit}
+                </span>
+              </button>
             </nav>
           </div>
 
@@ -424,7 +446,10 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
             }`}>
               <button
                 type="button"
-                onClick={() => setActiveUnit('SP')}
+                onClick={() => {
+                  setActiveUnit('SP');
+                  if (activeMenu === 'VisaoClienteMG') setActiveMenu('VisaoClienteSP');
+                }}
                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeUnit === 'SP'
                     ? 'bg-[#0066cc] text-white shadow-sm'
@@ -439,7 +464,10 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
 
               <button
                 type="button"
-                onClick={() => setActiveUnit('MG')}
+                onClick={() => {
+                  setActiveUnit('MG');
+                  if (activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente') setActiveMenu('VisaoClienteMG');
+                }}
                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeUnit === 'MG'
                     ? 'bg-red-600 text-white shadow-sm'
@@ -488,7 +516,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
         </header>
 
         {/* Workspace */}
-        <main className={`flex-1 overflow-auto relative invert-target ${activeMenu === 'VisaoInspetor' ? 'p-0 pb-16 md:pb-0' : 'p-3 sm:p-6 pb-24 md:pb-6'}`}>
+        <main className={`flex-1 overflow-auto relative invert-target ${activeMenu === 'VisaoInspetor' || activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente' ? 'p-0' : 'p-3 sm:p-6 pb-24 md:pb-6'}`}>
 
           {/* Content based on active menu */}
           {activeMenu === 'Painel Operacional' && (
@@ -520,7 +548,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
           )}
 
           {activeMenu === 'Indicadores' && (
-            <DashboardView />
+            <DashboardView onNavigate={selectMenu} />
           )}
 
           {activeMenu === 'Formularios' && (

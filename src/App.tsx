@@ -28,7 +28,7 @@ function App() {
   const [userEmail, setUserEmail] = useState('');
   const [activeUnit, setActiveUnitState] = useState<OperationalUnit>(() => getActiveUnit());
   const [loginError, setLoginError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [pendingFirstAccess, setPendingFirstAccess] = useState<PendingFirstAccessUser | null>(null);
 
   useEffect(() => {
@@ -59,6 +59,7 @@ function App() {
         setUserEmail(unitParam === 'MG' ? 'gestor.mg@deainspecoes.com.br' : 'admin@dainspecoes.com.br');
       }
       setIsAuthenticated(true);
+      setIsMasterDevLoggedIn(true);
       return;
     }
 
@@ -78,9 +79,14 @@ function App() {
 
         if (saved?.email && saved?.role) {
           const user = findSystemUserByEmail(saved.email);
-          if (user && user.status !== 'inativo') {
+          if (!user || user.status !== 'inativo') {
             setUserRole(saved.role);
-            setUserEmail(user.email);
+            setUserEmail(user?.email || saved.email);
+            const resolvedUnit: OperationalUnit =
+              saved.unit ||
+              (user?.unit && user.unit !== 'TODAS' ? user.unit : undefined) ||
+              ((user?.email || saved.email).toLowerCase().includes('.mg') || (user?.company && user.company.toLowerCase().includes('vale')) ? 'MG' : 'SP');
+            setActiveUnit(resolvedUnit);
             setIsAuthenticated(true);
             return;
           }
@@ -113,6 +119,16 @@ function App() {
             : email.includes('cliente')
             ? 'cliente'
             : 'gestor';
+
+        const metadataUnit = session.user.user_metadata?.unit || localUser?.unit;
+        const resolvedUnit: OperationalUnit =
+          metadataUnit && metadataUnit !== 'TODAS'
+            ? metadataUnit
+            : email.toLowerCase().includes('.mg') || email.toLowerCase().includes('bh') || (localUser?.company && localUser.company.toLowerCase().includes('vale'))
+            ? 'MG'
+            : 'SP';
+        setActiveUnit(resolvedUnit);
+
         setUserRole(role);
         setUserEmail(email);
         setIsAuthenticated(true);
@@ -153,164 +169,205 @@ function App() {
 
     // 1. Sempre sincronizar primeiro com o servidor para garantir que se o usuário já trocou a senha
     // em outro computador/navegador (ou se o Gestor resetou a senha), este dispositivo receba o estado atualizado!
-    await syncFromServer();
-
-    let registeredUser = findSystemUserByEmail(cleanEmail);
-
-    if (registeredUser) {
-      if (registeredUser.status === 'inativo') {
-        setLoginError('Este usuário está inativo. Entre em contato com o Gestor.');
-        return;
-      }
-
-      const mappedRole: 'gestor' | 'inspetor' | 'cliente' =
-        registeredUser.role === 'inspetor'
-          ? 'inspetor'
-          : registeredUser.role === 'cliente'
-          ? 'cliente'
-          : 'gestor';
-
-      // Validação da senha cadastrada localmente/sincronizada
-      const expectedPassword = registeredUser.mustChangePassword
-        ? DEFAULT_INITIAL_PASSWORD
-        : registeredUser.password;
-
-      if (cleanPass !== expectedPassword) {
-        // Caso o usuário tenha trocado a senha em outro computador em outra rede (via Supabase),
-        // verificamos no Supabase se a nova senha pessoal digitada é válida!
-        try {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: registeredUser.email,
-            password: cleanPass,
-          });
-          if (!error && data?.user && cleanPass !== DEFAULT_INITIAL_PASSWORD) {
-            // Senha pessoal confirmada na nuvem! Atualiza localmente para nunca mais pedir troca de 1º acesso neste computador
-            const syncedUser = updateUserPassword(registeredUser.email, cleanPass);
-            setUserRole(mappedRole);
-            setUserEmail(registeredUser.email);
-            setIsAuthenticated(true);
-            setLoginError('');
-            try {
-              localStorage.setItem('da_active_session', JSON.stringify({ email: registeredUser.email, role: mappedRole }));
-            } catch {}
-            toast.success(`Bem-vindo(a), ${syncedUser?.name || registeredUser.name}! Acesso liberado.`);
-            return;
-          }
-        } catch {
-          // ignore se offline
-        }
-
-        setLoginError(
-          registeredUser.mustChangePassword
-            ? `Senha incorreta. Para o primeiro acesso utilize a senha padrão fornecida pelo Gestor (${DEFAULT_INITIAL_PASSWORD}).`
-            : 'Senha incorreta. Verifique sua senha e tente novamente.'
-        );
-        return;
-      }
-
-      // Se neste computador o registro ainda for o padrão inicial (updatedAt === 0 e mustChangePassword === true),
-      // consultamos o Supabase para checar se o usuário já trocou a senha em outro computador
-      if (registeredUser.mustChangePassword && (!registeredUser.updatedAt || registeredUser.updatedAt === 0)) {
-        try {
-          const { data } = await supabase.auth.signInWithPassword({
-            email: registeredUser.email,
-            password: cleanPass,
-          });
-          if (data?.user && data.user.user_metadata?.must_change_password === false) {
-            // Usuário já havia concluído o 1º acesso em outro computador
-            registeredUser = updateUserPassword(registeredUser.email, cleanPass) || registeredUser;
-          }
-        } catch {
-          // ignore se offline
-        }
-      }
-
-      // Se o usuário estiver com troca obrigatória no 1º acesso ativa (primeira vez real ou após reset do Gestor)
-      if (registeredUser.mustChangePassword) {
-        // Inicia sessão no Supabase em background (se existir) para permitir atualizar a senha na nuvem
-        supabase.auth.signInWithPassword({
-          email: registeredUser.email,
-          password: DEFAULT_INITIAL_PASSWORD,
-        }).catch(() => {});
-
-        setPendingFirstAccess({
-          email: registeredUser.email,
-          name: registeredUser.name,
-          role: mappedRole,
-        });
-        toast('Primeiro acesso! Crie sua nova senha pessoal para continuar.', { icon: '🔐' });
-        return;
-      }
-
-      if (registeredUser.unit && registeredUser.unit !== 'TODAS') {
-        setActiveUnit(registeredUser.unit);
-      }
-      setUserRole(mappedRole);
-      setUserEmail(registeredUser.email);
-      setIsAuthenticated(true);
-      setLoginError('');
-      try {
-        localStorage.setItem('da_active_session', JSON.stringify({ email: registeredUser.email, role: mappedRole }));
-      } catch {}
-      toast.success(`Bem-vindo(a), ${registeredUser.name}! Acesso liberado.`);
-      return;
-    }
-
-    // 2. Caso o e-mail não esteja na base local, valida estritamente no Supabase (sem permitir qualquer senha!)
-    setLoading(true);
-    let authenticated = false;
-    let determinedRole: 'gestor' | 'inspetor' | 'cliente' = 'gestor';
-    let userName = cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) || 'Usuário';
-    let mustChangeFromSupabase = false;
-
+    setIsLoggingIn(true);
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password: cleanPass
-      });
+      await Promise.race([
+        syncFromServer(),
+        new Promise(resolve => setTimeout(resolve, 4000)),
+      ]);
 
-      if (!error && data?.user) {
-        const metadataRole = data.user.user_metadata?.role;
-        userName = data.user.user_metadata?.name || userName;
-        mustChangeFromSupabase = Boolean(data.user.user_metadata?.must_change_password);
-        determinedRole = metadataRole === 'inspetor'
-          ? 'inspetor'
-          : metadataRole === 'cliente'
-          ? 'cliente'
-          : cleanEmail.includes('inspetor')
-          ? 'inspetor'
-          : cleanEmail.includes('cliente')
-          ? 'cliente'
-          : 'gestor';
-        authenticated = true;
-      }
-    } catch (err: any) {
-      console.warn('Supabase indisponível no momento:', err);
-    }
+      let registeredUser = findSystemUserByEmail(cleanEmail);
 
-    setLoading(false);
+      if (registeredUser) {
+        if (registeredUser.status === 'inativo') {
+          setLoginError('Este usuário está inativo. Entre em contato com o Gestor.');
+          return;
+        }
 
-    if (authenticated) {
-      if (cleanPass === DEFAULT_INITIAL_PASSWORD || mustChangeFromSupabase) {
-        setPendingFirstAccess({
-          email: cleanEmail,
-          name: userName,
-          role: determinedRole,
-        });
-        toast('Primeiro acesso com senha padrão (123456)! Crie sua nova senha agora.', { icon: '🔐' });
+        const mappedRole: 'gestor' | 'inspetor' | 'cliente' =
+          registeredUser.role === 'inspetor'
+            ? 'inspetor'
+            : registeredUser.role === 'cliente'
+            ? 'cliente'
+            : 'gestor';
+
+        // Determinação da unidade do usuário (BH / MG ou SP)
+        let resolvedUnit: OperationalUnit = 'SP';
+        if (registeredUser.unit && registeredUser.unit !== 'TODAS') {
+          resolvedUnit = registeredUser.unit;
+        } else if (
+          registeredUser.email.toLowerCase().includes('.mg') ||
+          registeredUser.email.toLowerCase().includes('bh') ||
+          (registeredUser.company && registeredUser.company.toLowerCase().includes('vale'))
+        ) {
+          resolvedUnit = 'MG';
+        }
+
+        // Validação da senha cadastrada localmente/sincronizada
+        const expectedPassword = registeredUser.mustChangePassword
+          ? DEFAULT_INITIAL_PASSWORD
+          : registeredUser.password;
+
+        if (cleanPass !== expectedPassword) {
+          // Caso o usuário tenha trocado a senha em outro computador em outra rede (via Supabase),
+          // verificamos no Supabase se a nova senha pessoal digitada é válida!
+          try {
+            const { data, error } = await supabase.auth.signInWithPassword({
+              email: registeredUser.email,
+              password: cleanPass,
+            });
+            if (!error && data?.user && cleanPass !== DEFAULT_INITIAL_PASSWORD) {
+              // Senha pessoal confirmada na nuvem! Atualiza localmente para nunca mais pedir troca de 1º acesso neste dispositivo
+              const syncedUser = updateUserPassword(registeredUser.email, cleanPass);
+              setActiveUnit(resolvedUnit);
+              setUserRole(mappedRole);
+              setUserEmail(registeredUser.email);
+              setIsAuthenticated(true);
+              setLoginError('');
+              try {
+                localStorage.setItem('da_active_session', JSON.stringify({ email: registeredUser.email, role: mappedRole, unit: resolvedUnit }));
+              } catch {}
+              toast.success(`Bem-vindo(a), ${syncedUser?.name || registeredUser.name}! Acesso liberado.`);
+              return;
+            }
+          } catch {
+            // ignore se offline
+          }
+
+          setLoginError(
+            registeredUser.mustChangePassword
+              ? `Senha incorreta. Para o primeiro acesso utilize a senha padrão fornecida pelo Gestor (${DEFAULT_INITIAL_PASSWORD}).`
+              : 'Senha incorreta. Verifique sua senha e tente novamente.'
+          );
+          return;
+        }
+
+        // Se neste computador o registro ainda for o padrão inicial (updatedAt === 0 e mustChangePassword === true),
+        // consultamos o Supabase para checar se o usuário já trocou a senha em outro computador
+        if (registeredUser.mustChangePassword && (!registeredUser.updatedAt || registeredUser.updatedAt === 0)) {
+          try {
+            const { data } = await supabase.auth.signInWithPassword({
+              email: registeredUser.email,
+              password: cleanPass,
+            });
+            if (data?.user && data.user.user_metadata?.must_change_password === false) {
+              // Usuário já havia concluído o 1º acesso em outro computador
+              registeredUser = updateUserPassword(registeredUser.email, cleanPass) || registeredUser;
+            }
+          } catch {
+            // ignore se offline
+          }
+        }
+
+        // Se o usuário estiver com troca obrigatória no 1º acesso ativa (primeira vez real ou após reset do Gestor)
+        if (registeredUser.mustChangePassword) {
+          // Inicia sessão no Supabase em background (se existir) para permitir atualizar a senha na nuvem
+          supabase.auth.signInWithPassword({
+            email: registeredUser.email,
+            password: DEFAULT_INITIAL_PASSWORD,
+          }).catch(() => {});
+
+          setPendingFirstAccess({
+            email: registeredUser.email,
+            name: registeredUser.name,
+            role: mappedRole,
+          });
+          toast('Primeiro acesso! Crie sua nova senha pessoal para continuar.', { icon: '🔐' });
+          return;
+        }
+
+        setActiveUnit(resolvedUnit);
+        setUserRole(mappedRole);
+        setUserEmail(registeredUser.email);
+        setIsAuthenticated(true);
+        setLoginError('');
+        try {
+          localStorage.setItem(
+            'da_active_session',
+            JSON.stringify({
+              email: registeredUser.email,
+              role: mappedRole,
+              unit: resolvedUnit,
+            })
+          );
+        } catch {}
+
+        if (mappedRole === 'cliente') {
+          toast.success(
+            `Bem-vindo(a), ${registeredUser.name}! Direcionando ao Portal do Cliente (${resolvedUnit === 'MG' ? 'Polo Belo Horizonte • BH' : 'Polo São Paulo • SP'}).`
+          );
+        } else {
+          toast.success(`Bem-vindo(a), ${registeredUser.name}! Acesso liberado.`);
+        }
         return;
       }
 
-      // Usuário já possui senha pessoal definida no Supabase: sincroniza para nunca mais pedir troca de 1º acesso em nenhum computador
-      updateUserPassword(cleanEmail, cleanPass);
+      // 2. Caso o e-mail não esteja na base local, valida estritamente no Supabase (sem permitir qualquer senha!)
+      let authenticated = false;
+      let determinedRole: 'gestor' | 'inspetor' | 'cliente' = 'gestor';
+      let userName = cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) || 'Usuário';
+      let mustChangeFromSupabase = false;
+      let metadataUnit: OperationalUnit | undefined;
 
-      setUserRole(determinedRole);
-      setUserEmail(cleanEmail);
-      setIsAuthenticated(true);
-      setLoginError('');
-      toast.success(`Bem-vindo ao D&A Inspeções! Acesso liberado.`);
-    } else {
-      setLoginError('Usuário não encontrado ou senha incorreta.');
+      try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password: cleanPass
+        });
+
+        if (!error && data?.user) {
+          const metadataRole = data.user.user_metadata?.role;
+          userName = data.user.user_metadata?.name || userName;
+          metadataUnit = data.user.user_metadata?.unit;
+          mustChangeFromSupabase = Boolean(data.user.user_metadata?.must_change_password);
+          determinedRole = metadataRole === 'inspetor'
+            ? 'inspetor'
+            : metadataRole === 'cliente'
+            ? 'cliente'
+            : cleanEmail.includes('inspetor')
+            ? 'inspetor'
+            : cleanEmail.includes('cliente')
+            ? 'cliente'
+            : 'gestor';
+          authenticated = true;
+        }
+      } catch (err: any) {
+        console.warn('Supabase indisponível no momento:', err);
+      }
+
+      if (authenticated) {
+        if (cleanPass === DEFAULT_INITIAL_PASSWORD || mustChangeFromSupabase) {
+          setPendingFirstAccess({
+            email: cleanEmail,
+            name: userName,
+            role: determinedRole,
+          });
+          toast('Primeiro acesso com senha padrão (123456)! Crie sua nova senha agora.', { icon: '🔐' });
+          return;
+        }
+
+        // Usuário já possui senha pessoal definida no Supabase: sincroniza para nunca mais pedir troca de 1º acesso
+        updateUserPassword(cleanEmail, cleanPass);
+        const resolvedUnit: OperationalUnit =
+          metadataUnit && metadataUnit !== 'TODAS'
+            ? metadataUnit
+            : cleanEmail.includes('.mg') || cleanEmail.includes('bh')
+            ? 'MG'
+            : 'SP';
+        setActiveUnit(resolvedUnit);
+        setUserRole(determinedRole);
+        setUserEmail(cleanEmail);
+        setIsAuthenticated(true);
+        setLoginError('');
+        try {
+          localStorage.setItem('da_active_session', JSON.stringify({ email: cleanEmail, role: determinedRole, unit: resolvedUnit }));
+        } catch {}
+        toast.success(`Bem-vindo ao D&A Inspeções! Acesso liberado.`);
+      } else {
+        setLoginError('Usuário não encontrado ou senha incorreta.');
+      }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
@@ -319,11 +376,15 @@ function App() {
       user.role === 'inspetor' ? 'inspetor' : user.role === 'cliente' ? 'cliente' : 'gestor';
     setUserEmail(user.email);
     setUserRole(mappedRole);
-    if (user.unit && user.unit !== 'TODAS') {
-      setActiveUnit(user.unit);
-    }
+    const resolvedUnit: OperationalUnit =
+      user.unit && user.unit !== 'TODAS'
+        ? user.unit
+        : user.email.toLowerCase().includes('.mg') || (user.company && user.company.toLowerCase().includes('vale'))
+        ? 'MG'
+        : 'SP';
+    setActiveUnit(resolvedUnit);
     setShowDevUserSelector(false);
-    toast.success(`Visualizando como: ${user.name} (${mappedRole.toUpperCase()} - Polo ${user.unit || 'SP'})`);
+    toast.success(`Visualizando como: ${user.name} (${mappedRole.toUpperCase()} - Polo ${resolvedUnit})`);
   };
 
   const handleConfirmNewPassword = async (newPass: string) => {
@@ -336,8 +397,15 @@ function App() {
     // Atualiza na store local e sincroniza com o servidor
     const updatedUser = updateUserPassword(targetEmail, newPass);
 
-    // Tenta atualizar também no Supabase caso exista sessão ativa
+    // Tenta atualizar também no Supabase (garante sessão antes de atualizar)
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) {
+        await supabase.auth.signInWithPassword({
+          email: targetEmail,
+          password: DEFAULT_INITIAL_PASSWORD,
+        });
+      }
       await supabase.auth.updateUser({
         password: newPass,
         data: { must_change_password: false },
@@ -346,13 +414,22 @@ function App() {
       // ignore se offline
     }
 
+    const existingUser = findSystemUserByEmail(targetEmail);
+    const resolvedUnit: OperationalUnit =
+      existingUser?.unit && existingUser.unit !== 'TODAS'
+        ? existingUser.unit
+        : targetEmail.toLowerCase().includes('.mg') || (existingUser?.company && existingUser.company.toLowerCase().includes('vale'))
+        ? 'MG'
+        : 'SP';
+    setActiveUnit(resolvedUnit);
+
     setPendingFirstAccess(null);
     setUserRole(targetRole);
     setUserEmail(targetEmail);
     setIsAuthenticated(true);
     setLoginError('');
     try {
-      localStorage.setItem('da_active_session', JSON.stringify({ email: targetEmail, role: targetRole }));
+      localStorage.setItem('da_active_session', JSON.stringify({ email: targetEmail, role: targetRole, unit: resolvedUnit }));
     } catch {
       // ignore
     }
@@ -394,15 +471,6 @@ function App() {
     toast.success(`Acesso rápido ativado: ${label}`);
   };
 
-  if (loading) {
-    return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[#f4f7f9]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
-        <p className="text-sm font-semibold text-gray-600">Carregando...</p>
-      </div>
-    );
-  }
-
   return (
     <>
       <Toaster position="top-right" toastOptions={{ style: { fontWeight: 'bold' } }} />
@@ -418,17 +486,29 @@ function App() {
             {userRole === 'inspetor' ? (
               <InspectorMobileApp onLogout={handleLogout} userEmail={userEmail} />
             ) : userRole === 'cliente' ? (
-              (activeUnit === 'MG' || (userEmail && findSystemUserByEmail(userEmail)?.unit === 'MG')) ? (
-                <ClientPortalMG onLogout={handleLogout} userEmail={userEmail} />
-              ) : (
-                <ClientPortal onLogout={handleLogout} userEmail={userEmail} />
-              )
+              (() => {
+                const userObj = userEmail ? findSystemUserByEmail(userEmail) : undefined;
+                const isMgClient =
+                  activeUnit === 'MG' ||
+                  userObj?.unit === 'MG' ||
+                  (userEmail && (userEmail.toLowerCase().includes('.mg') || userEmail.toLowerCase().includes('bh'))) ||
+                  (userObj?.company && userObj.company.toLowerCase().includes('vale'));
+
+                return isMgClient ? (
+                  <ClientPortalMG
+                    onLogout={handleLogout}
+                    userEmail={userEmail}
+                  />
+                ) : (
+                  <ClientPortal onLogout={handleLogout} userEmail={userEmail} />
+                );
+              })()
             ) : (
               <AdminView onLogout={handleLogout} />
             )}
 
-            {/* Botão Flutuante Exclusivo do Programador para voltar ao seletor de usuários a qualquer momento */}
-            {isMasterDevLoggedIn && (
+            {/* Botão Flutuante Exclusivo do Programador (visível apenas para Gestor/Inspetor, NUNCA para o Cliente) */}
+            {isMasterDevLoggedIn && userRole !== 'cliente' && (
               <div className="fixed bottom-3 right-3 z-50">
                 <button
                   type="button"
@@ -447,6 +527,7 @@ function App() {
         <Login
           onLogin={handleLogin}
           error={loginError}
+          isLoggingIn={isLoggingIn}
           onSelectRole={handleSelectRole}
           pendingFirstAccess={pendingFirstAccess}
           onConfirmNewPassword={handleConfirmNewPassword}

@@ -306,6 +306,31 @@ VALUES
     {"id":"f3_5","type":"textarea","label":"Descrição das Evidências","required":true,"options":[],"placeholder":"Descreva detalhadamente..."},
     {"id":"f3_6","type":"radio","label":"Recomendação","required":true,"options":[{"id":"o1","label":"Ação Imediata Necessária"},{"id":"o2","label":"Manutenção Preventiva"},{"id":"o3","label":"Sem Pendências"}],"placeholder":""}
   ]'::jsonb
+),
+(
+  'f4',
+  'Inspeção de Modelos',
+  'Checklist completo de inspeção de modelos, caixas de macho, RFID, reparos e registro fotográfico.',
+  'Modelos & Fundição',
+  'published',
+  'violet',
+  '[
+    {"id":"f4_1","type":"text","label":"CÓDIGO DO MODELO","required":true,"options":[],"placeholder":"Informe o código do modelo"},
+    {"id":"f4_2","type":"radio","label":"QUAL LINHA DE MODELO?","required":true,"options":[{"id":"o1","label":"WARMAN"},{"id":"o2","label":"HERO"},{"id":"o3","label":"CAVEX"},{"id":"o4","label":"HAZLETON"},{"id":"o5","label":"VULCO"}],"placeholder":""},
+    {"id":"f4_3","type":"checkbox","label":"TIPO DE INSPEÇÃO REALIZADA","required":true,"options":[{"id":"o1","label":"DIMENSIONAL"},{"id":"o2","label":"VISUAL"},{"id":"o3","label":"INSPEÇÃO COM TRI-DIMENSIONAL"},{"id":"o4","label":"INSPEÇÃO COM SCANNER"}],"placeholder":""},
+    {"id":"f4_4","type":"text","label":"NÚMERO DO DESENHO","required":true,"options":[],"placeholder":"Informe o número do desenho"},
+    {"id":"f4_5","type":"radio","label":"SITUAÇÃO DO MODELO","required":true,"options":[{"id":"o1","label":"LIBERADO"},{"id":"o2","label":"BLOQUEADO"}],"placeholder":""},
+    {"id":"f4_6","type":"radio","label":"MODELO NECESSITA DE REPARO?","required":true,"options":[{"id":"o1","label":"SIM"},{"id":"o2","label":"NÃO"}],"placeholder":""},
+    {"id":"f4_7","type":"number","label":"QUANTIDADE DE PARTES (MODELO+CAIXA DE MACHO)","description":"Colocar o número total de partes que inclui: modelo e suas caixas de macho se houver.","required":true,"options":[],"placeholder":"Ex: 3"},
+    {"id":"f4_8","type":"number","label":"NÚMERO DE CAIXA DE MACHO","required":true,"options":[],"placeholder":"0"},
+    {"id":"f4_9","type":"text","label":"RFID CAIXA DE MACHO","required":false,"options":[],"placeholder":"Código RFID da caixa de macho"},
+    {"id":"f4_10","type":"text","label":"RFID MODELO","required":false,"options":[],"placeholder":"Código RFID do modelo"},
+    {"id":"f4_11","type":"text","label":"LOCALIZAÇÃO","required":false,"options":[],"placeholder":"Ex: Galpão / Setor / Prateleira"},
+    {"id":"f4_12","type":"radio","label":"TIPO DE MATERIAL","required":true,"options":[{"id":"o1","label":"AÇO (CARBONO E INOX)"},{"id":"o2","label":"FERRO FUNDIDO"}],"placeholder":""},
+    {"id":"f4_13","type":"radio","label":"FALTAM PARTES?","required":true,"options":[{"id":"o1","label":"SIM"},{"id":"o2","label":"NÃO"}],"placeholder":""},
+    {"id":"f4_14","type":"text","label":"QUAIS PARTES FALTAM?","required":false,"options":[],"placeholder":"Descreva as partes faltantes, se houver"},
+    {"id":"f4_15","type":"photo","label":"FOTOS","required":true,"options":[],"placeholder":"","stampGpsTimestamp":true}
+  ]'::jsonb
 )
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,

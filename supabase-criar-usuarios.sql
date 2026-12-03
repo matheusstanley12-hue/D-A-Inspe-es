@@ -24,7 +24,17 @@ BEGIN
       ('contato@deainspecoes.com.br', 'Augusto', 'gestor', true, v_encrypted_pwd),
       ('fabio.reis@deainspecoes.com.br', 'Fabio', 'gestor', true, v_encrypted_pwd),
       ('admin@deainspecoes.com.br', 'Administrador D&A', 'gestor', false, v_encrypted_pwd),
-      ('inspetor@deainspecoes.com.br', 'Inspetor D&A', 'inspetor', true, v_encrypted_pwd)
+      ('inspetor@deainspecoes.com.br', 'Inspetor D&A', 'inspetor', true, v_encrypted_pwd),
+      ('anderson.aguiar@deainspecoes.com.br', 'Anderson Aguiar', 'inspetor', true, v_encrypted_pwd),
+      ('bruno.marques@deainspecoes.com.br', 'Bruno Marques', 'inspetor', true, v_encrypted_pwd),
+      ('fabio.souza@deainspecoes.com.br', 'Fabio Souza', 'inspetor', true, v_encrypted_pwd),
+      ('jose.vitor@deainspecoes.com.br', 'José Vitor', 'inspetor', true, v_encrypted_pwd),
+      ('junio.vagner@deainspecoes.com.br', 'Junio Vagner', 'inspetor', true, v_encrypted_pwd),
+      ('luigi.assis@deainspecoes.com.br', 'Luigi Assis', 'inspetor', true, v_encrypted_pwd),
+      ('mirella.taissa@deainspecoes.com.br', 'Mirella Taissa', 'inspetor', true, v_encrypted_pwd),
+      ('renan.mariano@deainspecoes.com.br', 'Renan Mariano', 'inspetor', true, v_encrypted_pwd),
+      ('paulo.zozimo@deainspecoes.com.br', 'Paulo Zozimo', 'inspetor', true, v_encrypted_pwd),
+      ('vitor.hugo@deainspecoes.com.br', 'Vitor Hugo', 'inspetor', true, v_encrypted_pwd)
     ) AS t(email, name, role, must_change, pwd)
   LOOP
     -- Verifica se o usuário já existe no auth.users
@@ -33,7 +43,7 @@ BEGIN
     IF v_user_id IS NULL THEN
       v_user_id := gen_random_uuid();
 
-      -- Insere no auth.users com e-mail já confirmado
+      -- Insere no auth.users com e-mail já confirmado e colunas de token não-nulas (evita "Database error querying schema")
       INSERT INTO auth.users (
         instance_id,
         id,
@@ -42,6 +52,14 @@ BEGIN
         email,
         encrypted_password,
         email_confirmed_at,
+        confirmation_token,
+        recovery_token,
+        email_change_token_new,
+        email_change,
+        email_change_token_current,
+        phone_change,
+        phone_change_token,
+        reauthentication_token,
         raw_app_meta_data,
         raw_user_meta_data,
         created_at,
@@ -55,6 +73,14 @@ BEGIN
         v_user.email,
         v_user.pwd,
         now(),
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
         '{"provider":"email","providers":["email"]}'::jsonb,
         jsonb_build_object(
           'name', v_user.name,
@@ -78,7 +104,7 @@ BEGIN
         updated_at
       )
       VALUES (
-        v_user_id::text,
+        v_user_id,
         v_user_id,
         jsonb_build_object('sub', v_user_id::text, 'email', v_user.email),
         'email',
@@ -90,10 +116,18 @@ BEGIN
       ON CONFLICT (provider, provider_id) DO NOTHING;
 
     ELSE
-      -- Se já existia, atualiza os metadados e garante e-mail confirmado
+      -- Se já existia, atualiza os metadados, garante e-mail confirmado e normaliza colunas NULL de token
       UPDATE auth.users
       SET 
         email_confirmed_at = COALESCE(email_confirmed_at, now()),
+        confirmation_token = COALESCE(confirmation_token, ''),
+        recovery_token = COALESCE(recovery_token, ''),
+        email_change_token_new = COALESCE(email_change_token_new, ''),
+        email_change = COALESCE(email_change, ''),
+        email_change_token_current = COALESCE(email_change_token_current, ''),
+        phone_change = COALESCE(phone_change, ''),
+        phone_change_token = COALESCE(phone_change_token, ''),
+        reauthentication_token = COALESCE(reauthentication_token, ''),
         raw_user_meta_data = jsonb_build_object(
           'name', v_user.name,
           'role', v_user.role,

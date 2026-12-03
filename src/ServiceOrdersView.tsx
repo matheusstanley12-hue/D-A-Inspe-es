@@ -9,7 +9,8 @@ import toast from 'react-hot-toast';
 import { 
   getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getClients, CLIENTS_CHANGE_EVENT, type SystemClient,
-  getSystemUsers, USERS_CHANGE_EVENT, type SystemUser
+  getSystemUsers, USERS_CHANGE_EVENT, type SystemUser,
+  getActiveUnit, saveFormResponse, type FormResponse
 } from './stores/formulariosStore';
 
 export default function ServiceOrdersView() {
@@ -137,6 +138,7 @@ export default function ServiceOrdersView() {
       inspector,
       type,
       location,
+      unit: getActiveUnit(),
       status: 'Agendada',
       date,
       StartTime,
@@ -405,12 +407,77 @@ export default function ServiceOrdersView() {
               )}
             </div>
             
-            <div className="p-6 border-t border-gray-100 bg-white">
+            <div className="p-6 border-t border-gray-100 bg-white space-y-3">
+              {/* Controles de Status Direto para Comunicação em Tempo Real */}
+              <div className="flex items-center gap-2">
+                {selectedOS.status !== 'Em Andamento' && selectedOS.status !== 'Concluída' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated: ServiceOrder = { ...selectedOS, status: 'Em Andamento', progress: 50 };
+                      upsertServiceOrder(updated);
+                      setOrders(getServiceOrders());
+                      setSelectedOS(updated);
+                      toast.success(`O.S. ${selectedOS.code} colocada em andamento!`);
+                    }}
+                    className="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Clock size={14} /> Iniciar
+                  </button>
+                )}
+
+                {selectedOS.status !== 'Concluída' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated: ServiceOrder = {
+                        ...selectedOS,
+                        status: 'Concluída',
+                        progress: 100,
+                        finishedAt: new Date().toISOString()
+                      };
+                      upsertServiceOrder(updated);
+
+                      // Garante que o laudo exista nos Relatórios e no Portal do Cliente
+                      const newResp: FormResponse = {
+                        id: `resp_os_${selectedOS.code.toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+                        formId: `form_${selectedOS.id}`,
+                        formName: `${selectedOS.type} - ${selectedOS.client}`,
+                        category: selectedOS.type,
+                        unit: selectedOS.unit || getActiveUnit(),
+                        inspectorName: selectedOS.inspector,
+                        submittedAt: new Date().toISOString(),
+                        answers: {
+                          os_numero: selectedOS.code,
+                          os_cliente: selectedOS.client,
+                          empresa: selectedOS.client,
+                          equipamento: selectedOS.type,
+                          local: selectedOS.location || 'Em campo',
+                          os_parecer: 'Aprovado',
+                          f1_1: selectedOS.code,
+                          f1_2: selectedOS.type,
+                          f1_3: 'Conforme',
+                          os_observacoes: selectedOS.notes || 'Inspeção concluída com sucesso.',
+                        }
+                      };
+                      saveFormResponse(newResp);
+
+                      setOrders(getServiceOrders());
+                      setSelectedOS(updated);
+                      toast.success(`O.S. ${selectedOS.code} concluída e sincronizada com laudos!`);
+                    }}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <CheckCircle size={14} /> Concluir O.S.
+                  </button>
+                )}
+              </div>
+
               <button 
                 onClick={() => handleDownloadOSPDF(selectedOS)}
-                className="w-full bg-blue-600 text-white font-bold text-sm py-3.5 rounded-xl hover:bg-blue-700 transition-colors shadow-sm flex justify-center items-center cursor-pointer"
+                className="w-full bg-blue-600 text-white font-bold text-sm py-3 rounded-xl hover:bg-blue-700 transition-colors shadow-sm flex justify-center items-center cursor-pointer"
               >
-                <Download size={18} className="mr-2" /> Baixar PDF da O.S.
+                <Download size={17} className="mr-2" /> Baixar PDF da O.S.
               </button>
             </div>
           </div>

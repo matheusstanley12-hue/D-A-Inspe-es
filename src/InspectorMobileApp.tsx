@@ -27,6 +27,7 @@ import {
   findSystemUserByEmail,
   updateUserPassword,
   getSystemUsers,
+  getActiveUnit,
   pushSyncToServer,
   syncFromServer,
   getSyncServerUrl,
@@ -778,11 +779,16 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
     const finalCode = osOrderNumber.trim() || `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
     const responseId = createInspectorId('resp_os');
 
+    const existingOrder = activeFormId && activeFormId !== 'new_os'
+      ? ordersList.find(o => o.id === activeFormId)
+      : undefined;
+
     const newResponse: FormResponse = {
       id: responseId,
       formId: `os_rota_${activeFormId || 'campo'}`,
       formName: `Ordem de Serviço (${osType}) - ${osClientName.trim()}`,
       category: osType || 'Diligenciamento',
+      unit: existingOrder?.unit || getActiveUnit(),
       inspectorName: displayUserName,
       inspectorSignature: inspectorSignature,
       submittedAt: new Date().toISOString(),
@@ -801,10 +807,6 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
 
     saveFormResponse(newResponse);
     setFilledResponses(getFormResponses());
-
-    const existingOrder = activeFormId && activeFormId !== 'new_os'
-      ? ordersList.find(o => o.id === activeFormId)
-      : undefined;
 
     // Consolidação do Trajeto Real e KM Percorrido via GPS para Auditoria do Gestor
     let finalGpsTrail = activeTripTrail;
@@ -825,6 +827,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
       inspector: displayUserName,
       inspectorEmail: userEmail,
       type: osType,
+      unit: existingOrder?.unit || getActiveUnit(),
       status: 'Concluída',
       date: existingOrder?.date || format(new Date(), 'yyyy-MM-dd'),
       StartTime: existingOrder?.StartTime || format(new Date(), 'HH:mm'),
@@ -918,13 +921,35 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
   const handleFileSelect = (fieldId: string, type: 'photo' | 'video' | 'file', e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    const fieldDef = activeFillingForm?.fields.find(f => f.id === fieldId);
+    const shouldStampGps = Boolean(fieldDef?.stampGpsTimestamp);
+
+    const resolveGpsText = (): Promise<string> => {
+      if (!shouldStampGps || typeof navigator === 'undefined' || !navigator.geolocation) {
+        return Promise.resolve('');
+      }
+      return new Promise(resolve => {
+        const timer = setTimeout(() => resolve(''), 1200);
+        navigator.geolocation.getCurrentPosition(
+          pos => {
+            clearTimeout(timer);
+            resolve(`Lat: ${pos.coords.latitude.toFixed(6)}, Lon: ${pos.coords.longitude.toFixed(6)} • `);
+          },
+          () => {
+            clearTimeout(timer);
+            resolve('');
+          },
+          { enableHighAccuracy: true, timeout: 1100, maximumAge: 60000 }
+        );
+      });
+    };
 
     Array.from(files).forEach((file) => {
       if (type === 'photo' || file.type.startsWith('image/')) {
         const reader = new FileReader();
         reader.onload = () => {
           const img = new Image();
-          img.onload = () => {
+          img.onload = async () => {
             const maxW = 750;
             const scale = img.width > maxW ? maxW / img.width : 1;
             const canvas = document.createElement('canvas');
@@ -935,6 +960,27 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
               ctx.fillStyle = '#ffffff';
               ctx.fillRect(0, 0, canvas.width, canvas.height);
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+              if (shouldStampGps) {
+                const gpsPrefix = await resolveGpsText();
+                const barH = Math.max(40, Math.round(canvas.height * 0.09));
+                ctx.fillStyle = 'rgba(7, 29, 61, 0.82)';
+                ctx.fillRect(0, canvas.height - barH, canvas.width, barH);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillRect(0, canvas.height - barH, canvas.width, 3);
+                const fontSize = Math.max(10, Math.round(barH * 0.3));
+                ctx.fillStyle = '#ffffff';
+                ctx.font = `bold ${fontSize}px Arial, sans-serif`;
+                ctx.fillText(
+                  `${gpsPrefix}Data: ${format(new Date(), 'dd/MM/yyyy HH:mm:ss')}`,
+                  10,
+                  canvas.height - barH + fontSize + 6
+                );
+                ctx.fillStyle = '#bae6fd';
+                ctx.font = `${Math.max(9, fontSize - 1)}px Arial, sans-serif`;
+                ctx.fillText(`D&A INSPEÇÕES • Inspetor: ${displayUserName}`, 10, canvas.height - 8);
+              }
+
               const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.78);
               setFormAttachments(prev => ({
                 ...prev,
@@ -1111,6 +1157,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
       formId: activeFillingForm.id,
       formName: activeFillingForm.name,
       category: activeFillingForm.category || 'Geral',
+      unit: activeFillingForm.unit || getActiveUnit(),
       inspectorName: displayUserName,
       inspectorSignature: inspectorSignature,
       submittedAt: new Date().toISOString(),
@@ -1256,11 +1303,16 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                 {activeFillingForm.fields.map((field, idx) => (
                   <div key={field.id} className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
                     <div className="flex items-start justify-between">
-                      <label className="text-xs font-bold text-gray-900 leading-snug">
-                        <span className="text-blue-600 mr-1.5 font-black">#{idx + 1}</span>
-                        {field.label || 'Pergunta sem título'}
-                        {field.required && <span className="text-red-500 ml-1 font-black">*</span>}
-                      </label>
+                      <div>
+                        <label className="text-xs font-bold text-gray-900 leading-snug">
+                          <span className="text-blue-600 mr-1.5 font-black">#{idx + 1}</span>
+                          {field.label || 'Pergunta sem título'}
+                          {field.required && <span className="text-red-500 ml-1 font-black">*</span>}
+                        </label>
+                        {field.description && (
+                          <p className="text-[11px] text-gray-500 mt-1 leading-snug">{field.description}</p>
+                        )}
+                      </div>
                       {field.required && (
                         <span className="text-[9px] font-bold text-red-500 bg-red-50 px-1.5 py-0.5 rounded shrink-0">Obrigatório</span>
                       )}
@@ -2504,7 +2556,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
         {/* Bottom Navigation (5 abas: Inspeções, Formulários, Lente D&A, Preenchidos, Gastos) */}
         <div className="absolute bottom-0 w-full bg-white border-t border-gray-200 flex justify-around items-center pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 px-2 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.1)] z-20">
           <button 
-            onClick={() => { setActiveTab('rota'); setActiveFillingForm(null); setActiveFormId(null); }}
+            onClick={() => { setActiveTab('rota'); setActiveFillingForm(null); setActiveFormId(null); syncFromServer(); }}
             className={`flex flex-col items-center p-1.5 transition-colors ${activeTab === 'rota' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
           >
             <MapPin size={20} className={activeTab === 'rota' ? 'fill-blue-50' : ''} />
@@ -2512,7 +2564,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
           </button>
 
           <button 
-            onClick={() => { setActiveTab('formularios'); setActiveFillingForm(null); setActiveFormId(null); }}
+            onClick={() => { setActiveTab('formularios'); setActiveFillingForm(null); setActiveFormId(null); syncFromServer(); }}
             className={`flex flex-col items-center p-1.5 transition-colors ${activeTab === 'formularios' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
           >
             <div className="relative">

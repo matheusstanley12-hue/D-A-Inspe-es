@@ -5,15 +5,19 @@ import toast from 'react-hot-toast';
 import {
   getFormResponses,
   getForms,
+  getServiceOrders,
   RESPONSES_CHANGE_EVENT,
   FORMS_CHANGE_EVENT,
+  ORDERS_CHANGE_EVENT,
   type FormResponse,
   type InspectionForm,
+  type ServiceOrder,
 } from './stores/formulariosStore';
 import { generateCorporateFormResponsePDF } from './utils/pdfHeader';
 
 export default function ReportsView() {
   const [responses, setResponses] = useState<FormResponse[]>(() => getFormResponses());
+  const [orders, setOrders] = useState<ServiceOrder[]>(() => getServiceOrders());
   const [forms, setForms] = useState<InspectionForm[]>(() => getForms());
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [viewingResponse, setViewingResponse] = useState<FormResponse | null>(null);
@@ -25,13 +29,46 @@ export default function ReportsView() {
   useEffect(() => {
     const syncR = () => setResponses(getFormResponses());
     const syncF = () => setForms(getForms());
+    const syncO = () => setOrders(getServiceOrders());
+
     window.addEventListener(RESPONSES_CHANGE_EVENT, syncR);
     window.addEventListener(FORMS_CHANGE_EVENT, syncF);
+    window.addEventListener(ORDERS_CHANGE_EVENT, syncO);
+
     return () => {
       window.removeEventListener(RESPONSES_CHANGE_EVENT, syncR);
       window.removeEventListener(FORMS_CHANGE_EVENT, syncF);
+      window.removeEventListener(ORDERS_CHANGE_EVENT, syncO);
     };
   }, []);
+
+  // Unificação de laudos de campo e O.S. concluídas
+  const allResponses: FormResponse[] = [...responses];
+  orders.filter(o => o.status === 'Concluída').forEach(o => {
+    if (!allResponses.some(r => r.answers?.os_numero === o.code || r.id === o.responseId)) {
+      allResponses.push({
+        id: `resp_os_${o.id}`,
+        formId: `form_${o.id}`,
+        formName: `Relatório Técnico • ${o.type}`,
+        category: o.type,
+        unit: o.unit,
+        inspectorName: o.inspector,
+        submittedAt: o.finishedAt || (o.date ? `${o.date}T12:00:00.000Z` : new Date().toISOString()),
+        answers: {
+          os_numero: o.code,
+          os_cliente: o.client,
+          empresa: o.client,
+          equipamento: o.type,
+          local: o.location || 'Em campo',
+          os_parecer: 'Aprovado',
+          f1_1: o.code,
+          f1_2: o.type,
+          f1_3: 'Conforme',
+          os_observacoes: o.notes || 'Inspeção técnica concluída com sucesso.',
+        }
+      });
+    }
+  });
 
   const handleDownloadCorporatePDF = async (resp: FormResponse) => {
     try {
@@ -48,12 +85,12 @@ export default function ReportsView() {
   // Agrupar relatórios por Formulário / Pasta
   const folderGroups = Array.from(
     new Set([
-      ...responses.map(r => r.formName || 'Formulário Geral'),
+      ...allResponses.map(r => r.formName || 'Formulário Geral'),
       ...forms.filter(f => f.status === 'published').map(f => f.name),
     ])
   ).map(formName => {
     const formObj = forms.find(f => f.name === formName);
-    const items = responses.filter(r => r.formName === formName);
+    const items = allResponses.filter(r => r.formName === formName);
     return {
       name: formName,
       category: formObj?.category || items[0]?.category || 'Inspeções Técnicas',
@@ -61,7 +98,7 @@ export default function ReportsView() {
     };
   });
 
-  const filteredResponses = responses
+  const filteredResponses = allResponses
     .filter(r => !selectedFolder || selectedFolder === '__ALL__' || r.formName === selectedFolder)
     .filter(r => {
       const q = searchTerm.trim().toLowerCase();

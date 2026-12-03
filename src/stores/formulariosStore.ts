@@ -73,6 +73,8 @@ export interface FormField {
   required: boolean;
   options: FieldOption[];
   placeholder?: string;
+  description?: string;
+  stampGpsTimestamp?: boolean;
 }
 
 export interface InspectionForm {
@@ -208,17 +210,122 @@ function getDefaultForms(): InspectionForm[] {
         },
       ],
     },
+    {
+      id: 'f4',
+      name: 'Inspeção de Modelos',
+      description: 'Checklist completo de inspeção de modelos, caixas de macho, RFID, reparos e registro fotográfico.',
+      category: 'Modelos & Fundição',
+      createdAt: new Date().toISOString(),
+      status: 'published',
+      color: 'violet',
+      unit: 'TODAS',
+      fields: [
+        { id: 'f4_1', type: 'text', label: 'CÓDIGO DO MODELO', required: true, options: [], placeholder: 'Informe o código do modelo' },
+        {
+          id: 'f4_2', type: 'radio', label: 'QUAL LINHA DE MODELO?', required: true,
+          options: [
+            { id: 'o1', label: 'WARMAN' },
+            { id: 'o2', label: 'HERO' },
+            { id: 'o3', label: 'CAVEX' },
+            { id: 'o4', label: 'HAZLETON' },
+            { id: 'o5', label: 'VULCO' },
+          ], placeholder: '',
+        },
+        {
+          id: 'f4_3', type: 'checkbox', label: 'TIPO DE INSPEÇÃO REALIZADA', required: true,
+          options: [
+            { id: 'o1', label: 'DIMENSIONAL' },
+            { id: 'o2', label: 'VISUAL' },
+            { id: 'o3', label: 'INSPEÇÃO COM TRI-DIMENSIONAL' },
+            { id: 'o4', label: 'INSPEÇÃO COM SCANNER' },
+          ], placeholder: '',
+        },
+        { id: 'f4_4', type: 'text', label: 'NÚMERO DO DESENHO', required: true, options: [], placeholder: 'Informe o número do desenho' },
+        {
+          id: 'f4_5', type: 'radio', label: 'SITUAÇÃO DO MODELO', required: true,
+          options: [
+            { id: 'o1', label: 'LIBERADO' },
+            { id: 'o2', label: 'BLOQUEADO' },
+          ], placeholder: '',
+        },
+        {
+          id: 'f4_6', type: 'radio', label: 'MODELO NECESSITA DE REPARO?', required: true,
+          options: [
+            { id: 'o1', label: 'SIM' },
+            { id: 'o2', label: 'NÃO' },
+          ], placeholder: '',
+        },
+        {
+          id: 'f4_7',
+          type: 'number',
+          label: 'QUANTIDADE DE PARTES (MODELO+CAIXA DE MACHO)',
+          description: 'Colocar o número total de partes que inclui: modelo e suas caixas de macho se houver.',
+          required: true,
+          options: [],
+          placeholder: 'Ex: 3',
+        },
+        { id: 'f4_8', type: 'number', label: 'NÚMERO DE CAIXA DE MACHO', required: true, options: [], placeholder: '0' },
+        { id: 'f4_9', type: 'text', label: 'RFID CAIXA DE MACHO', required: false, options: [], placeholder: 'Código RFID da caixa de macho' },
+        { id: 'f4_10', type: 'text', label: 'RFID MODELO', required: false, options: [], placeholder: 'Código RFID do modelo' },
+        { id: 'f4_11', type: 'text', label: 'LOCALIZAÇÃO', required: false, options: [], placeholder: 'Ex: Galpão / Setor / Prateleira' },
+        {
+          id: 'f4_12', type: 'radio', label: 'TIPO DE MATERIAL', required: true,
+          options: [
+            { id: 'o1', label: 'AÇO (CARBONO E INOX)' },
+            { id: 'o2', label: 'FERRO FUNDIDO' },
+          ], placeholder: '',
+        },
+        {
+          id: 'f4_13', type: 'radio', label: 'FALTAM PARTES?', required: true,
+          options: [
+            { id: 'o1', label: 'SIM' },
+            { id: 'o2', label: 'NÃO' },
+          ], placeholder: '',
+        },
+        { id: 'f4_14', type: 'text', label: 'QUAIS PARTES FALTAM?', required: false, options: [], placeholder: 'Descreva as partes faltantes, se houver' },
+        { id: 'f4_15', type: 'photo', label: 'FOTOS', required: true, options: [], placeholder: '', stampGpsTimestamp: true },
+      ],
+    },
   ];
+}
+
+const BUILTIN_F4_SEEDED_KEY = 'da_builtin_form_f4_seeded_v1';
+
+function ensureBuiltInForms(list: InspectionForm[]): InspectionForm[] {
+  if (typeof window === 'undefined') return list;
+  const hasF4 = list.some(
+    f => f.id === 'f4' || f.name?.trim().toLowerCase() === 'inspeção de modelos'
+  );
+  if (hasF4) {
+    try { localStorage.setItem(BUILTIN_F4_SEEDED_KEY, 'true'); } catch {}
+    return list;
+  }
+  try {
+    if (localStorage.getItem(BUILTIN_F4_SEEDED_KEY)) {
+      return list;
+    }
+  } catch { /* ignore */ }
+  const f4 = getDefaultForms().find(f => f.id === 'f4');
+  if (!f4) return list;
+  const next = [...list, f4];
+  try {
+    localStorage.setItem(BUILTIN_F4_SEEDED_KEY, 'true');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch { /* ignore */ }
+  return next;
 }
 
 // -------- API pública de Formulários --------
 export function getAllRawForms(): InspectionForm[] {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) return JSON.parse(stored) as InspectionForm[];
+    if (stored) {
+      return ensureBuiltInForms(JSON.parse(stored) as InspectionForm[]);
+    }
   } catch { /* ignore */ }
   const defaults = getDefaultForms();
   try {
+    localStorage.setItem(BUILTIN_F4_SEEDED_KEY, 'true');
     localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
   } catch { /* ignore */ }
   return defaults;
@@ -231,7 +338,11 @@ export function getForms(unitFilter?: OperationalUnit | 'ALL'): InspectionForm[]
   return all.filter(f => matchesUnit(f.unit, active));
 }
 
-export function saveForms(forms: InspectionForm[]): void {
+let formsMutationLockUntil = 0;
+let pushingFormsInFlight = 0;
+
+export function saveForms(forms: InspectionForm[], deletedFormIds?: string[]): void {
+  formsMutationLockUntil = Date.now() + 6000;
   const current = getActiveUnit();
   const all = getAllRawForms();
   const otherUnitsForms = current === 'TODAS'
@@ -240,20 +351,24 @@ export function saveForms(forms: InspectionForm[]): void {
 
   const stamped = forms.map(f => ({
     ...f,
-    unit: f.unit || (current === 'TODAS' ? 'TODAS' : current),
+    unit: f.unit || 'TODAS',
   }));
 
   const map = new Map<string, InspectionForm>();
   otherUnitsForms.forEach(f => map.set(f.id, f));
   stamped.forEach(f => map.set(f.id, f));
+  if (deletedFormIds && deletedFormIds.length > 0) {
+    deletedFormIds.forEach(id => map.delete(id));
+  }
   const finalForms = Array.from(map.values());
 
   idbSet(STORAGE_KEY, finalForms).catch(() => {});
   try {
+    localStorage.setItem(BUILTIN_F4_SEEDED_KEY, 'true');
     localStorage.setItem(STORAGE_KEY, JSON.stringify(finalForms));
   } catch { /* ignore */ }
   window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
-  pushSyncToServer({ forms: finalForms, replaceForms: true });
+  pushSyncToServer({ forms: finalForms, replaceForms: true, deletedFormIds });
 }
 
 // ============================================================
@@ -495,6 +610,76 @@ function getDefaultFormResponses(): FormResponse[] {
         os_observacoes: 'Bacia de contenção íntegra e sem trincas.',
       },
     },
+    // Laudos Técnicos - Polo São Paulo (SP)
+    {
+      id: 'resp_laudo_sp_2026_11_01',
+      formId: 'form_1',
+      formName: 'Inspeção NR-13 - Caldeiras e Vasos de Pressão',
+      category: 'Equipamentos Estáticos',
+      unit: 'SP',
+      inspectorName: 'Matheus Stanley',
+      submittedAt: '2026-11-15T16:30:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-SP-204',
+        os_cliente: 'CORACORTHE Indústria Mecânica',
+        empresa: 'CORACORTHE Indústria Mecânica',
+        equipamento: 'Vaso de Pressão Pulmão VP-01',
+        tag: 'VP-01-CORA',
+        local: 'Setor de Laminação - SP',
+        os_parecer: 'Aprovado',
+        f1_1: 'VP-01-CORA',
+        f1_2: 'Vaso de Pressão Pulmão VP-01',
+        f1_3: 'Conforme',
+        f1_4: 'Espessura de chapa e teste hidrostático dentro dos limites da NR-13.',
+        os_observacoes: 'Válvula de segurança calibrada com certificado válido até 11/2027.',
+      },
+    },
+    {
+      id: 'resp_laudo_sp_2026_10_01',
+      formId: 'form_2',
+      formName: 'Inspeção de Pontes Rolantes e Equipamentos de Carga',
+      category: 'Equipamentos de Carga',
+      unit: 'SP',
+      inspectorName: 'Lucas Silveira',
+      submittedAt: '2026-10-28T15:00:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-SP-205',
+        os_cliente: 'CORACORTHE Indústria Mecânica',
+        empresa: 'CORACORTHE Indústria Mecânica',
+        equipamento: 'Ponte Rolante de Carga 20T',
+        tag: 'PR-20T-CORA',
+        local: 'Galpão Principal - ABC/SP',
+        os_parecer: 'Aprovado',
+        f1_1: 'PR-20T-CORA',
+        f1_2: 'Ponte Rolante de Carga 20T',
+        f1_3: '100% Conforme',
+        f1_4: 'Cabos de aço, freios de elevação e translação em perfeito estado.',
+        os_observacoes: 'Equipamento apto para operação contínua com capacidade nominal de 20 toneladas.',
+      },
+    },
+    {
+      id: 'resp_laudo_sp_2026_09_01',
+      formId: 'form_1',
+      formName: 'Ensaio Não Destrutivo - Ultrassom e Partículas Magnéticas',
+      category: 'Integridade Mecânica',
+      unit: 'SP',
+      inspectorName: 'Matheus Stanley',
+      submittedAt: '2026-09-20T11:30:00.000Z',
+      answers: {
+        os_numero: 'OS-2026-SP-188',
+        os_cliente: 'CSN - Companhia Siderúrgica Nacional',
+        empresa: 'CSN - Companhia Siderúrgica Nacional',
+        equipamento: 'Duto de Alta Pressão DP-04',
+        tag: 'DP-04-CSN',
+        local: 'Pátio Industrial - Polo SP',
+        os_parecer: 'Aprovado',
+        f1_1: 'DP-04-CSN',
+        f1_2: 'Duto de Alta Pressão DP-04',
+        f1_3: 'Conforme',
+        f1_4: 'Juntas soldadas inspecionadas por partículas magnéticas sem trincas.',
+        os_observacoes: 'Integridade mecânica comprovada sem descontinuidades.',
+      },
+    },
   ];
 }
 
@@ -635,18 +820,106 @@ export interface SystemClient {
 export const CLIENTS_CHANGE_EVENT = 'da_clients_changed';
 const CLIENTS_STORAGE_KEY = 'da_inspecoes_clients_prod_v1';
 
+export function getDefaultClients(): SystemClient[] {
+  return [
+    {
+      id: 'cli_vale_mg',
+      companyName: 'Vale S.A.',
+      cnpj: '33.592.510/0001-54',
+      contactName: 'Carlos Drummond (Engenharia & Qualidade)',
+      email: 'gestao.qualidade@vale.com',
+      phone: '(31) 3218-4000',
+      address: 'Complexo Operacional de Minas Gerais - Belo Horizonte/MG',
+      activeOvs: 5,
+      unit: 'MG',
+      status: 'ativo',
+      createdAt: '2026-01-15T08:00:00.000Z',
+    },
+    {
+      id: 'cli_usiminas_mg',
+      companyName: 'Usiminas S.A.',
+      cnpj: '60.872.504/0001-23',
+      contactName: 'Renato Silveira (Manutenção Industrial)',
+      email: 'manutencao@usiminas.com',
+      phone: '(31) 3499-8000',
+      address: 'Usina Intendente Câmara - Ipatinga/MG',
+      activeOvs: 2,
+      unit: 'MG',
+      status: 'ativo',
+      createdAt: '2026-02-10T09:00:00.000Z',
+    },
+    {
+      id: 'cli_gerdau_mg',
+      companyName: 'Gerdau Açominas',
+      cnpj: '17.279.796/0001-04',
+      contactName: 'Mariana Duarte (Inspeção & Ensaios)',
+      email: 'inspecao.acominas@gerdau.com',
+      phone: '(31) 3749-1100',
+      address: 'Usina de Ouro Branco - Ouro Branco/MG',
+      activeOvs: 1,
+      unit: 'MG',
+      status: 'ativo',
+      createdAt: '2026-03-05T10:00:00.000Z',
+    },
+    {
+      id: 'cli_coracorthe_sp',
+      companyName: 'CORACORTHE Indústria Mecânica',
+      cnpj: '45.123.890/0001-12',
+      contactName: 'Marcos Vinicius (Gerência de Operações)',
+      email: 'cliente@deainspecoes.com.br',
+      phone: '(11) 4344-9000',
+      address: 'Av. Industrial, 1250 - São Bernardo do Campo/SP',
+      activeOvs: 3,
+      unit: 'SP',
+      status: 'ativo',
+      createdAt: '2026-01-20T08:30:00.000Z',
+    },
+    {
+      id: 'cli_petrobras_sp',
+      companyName: 'Petrobras Transpetro',
+      cnpj: '02.709.449/0001-59',
+      contactName: 'André Santos (Supervisão de Dutos & Terminais)',
+      email: 'operacoes.sp@transpetro.com.br',
+      phone: '(13) 3202-7000',
+      address: 'Terminal Aquaviário de Santos / Cubatão - SP',
+      activeOvs: 2,
+      unit: 'SP',
+      status: 'ativo',
+      createdAt: '2026-02-01T08:00:00.000Z',
+    },
+    {
+      id: 'cli_csn_sp',
+      companyName: 'CSN - Companhia Siderúrgica Nacional',
+      cnpj: '33.042.730/0001-04',
+      contactName: 'Patrícia Guimarães (Qualidade Corporativa)',
+      email: 'qualidade.sp@csn.com.br',
+      phone: '(11) 3049-7000',
+      address: 'Pátio Industrial de Laminação - Polo São Paulo/SP',
+      activeOvs: 2,
+      unit: 'SP',
+      status: 'ativo',
+      createdAt: '2026-02-15T09:30:00.000Z',
+    },
+  ];
+}
+
 export function getAllRawClients(): SystemClient[] {
-  if (memoryClients) return memoryClients;
+  if (memoryClients && memoryClients.length > 0) return memoryClients;
+  const defaults = getDefaultClients();
   try {
     const stored = localStorage.getItem(CLIENTS_STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored) as SystemClient[];
-      memoryClients = parsed;
-      return parsed;
+      const map = new Map<string, SystemClient>();
+      defaults.forEach(d => map.set(d.id, d));
+      parsed.forEach(c => map.set(c.id, c));
+      const merged = Array.from(map.values());
+      memoryClients = merged;
+      return merged;
     }
   } catch { /* ignore */ }
-  memoryClients = [];
-  return [];
+  memoryClients = defaults;
+  return defaults;
 }
 
 export function getClients(unitFilter?: OperationalUnit | 'ALL'): SystemClient[] {
@@ -714,18 +987,179 @@ export interface ServiceOrder {
 export const ORDERS_CHANGE_EVENT = 'da_orders_changed';
 const ORDERS_STORAGE_KEY = 'da_inspecoes_orders_prod_v1';
 
+export function getDefaultServiceOrders(): ServiceOrder[] {
+  return [
+    {
+      id: 'ord_bh_01',
+      code: 'OS-2026-BH-101',
+      client: 'Vale S.A.',
+      location: 'Complexo Operacional de Minas Gerais - Belo Horizonte',
+      inspector: 'Bruno Ribeiro',
+      type: 'Inspeção NR-13 Periódica em Caldeiras e Vasos de Pressão',
+      unit: 'MG',
+      status: 'Agendada',
+      date: '2026-11-26',
+      StartTime: '08:30',
+      EndTime: '17:00',
+      progress: 0,
+      notes: 'Equipe técnica de Belo Horizonte mobilizada com instrumentos calibrados.'
+    },
+    {
+      id: 'ord_bh_02',
+      code: 'OS-2026-BH-102',
+      client: 'Vale S.A.',
+      location: 'Terminal de Cargas e Pátio Industrial - BH/MG',
+      inspector: 'Bruno Ribeiro',
+      type: 'Inspeção NR-11 em Pontes Rolantes e Talhas',
+      unit: 'MG',
+      status: 'Agendada',
+      date: '2026-11-29',
+      StartTime: '09:00',
+      EndTime: '16:30',
+      progress: 0,
+      notes: 'Verificação estrutural completa, cabos de tração e freios de elevação.'
+    },
+    {
+      id: 'ord_bh_03',
+      code: 'OS-2026-BH-103',
+      client: 'Vale S.A.',
+      location: 'Planta de Beneficiamento Primário - Polo BH',
+      inspector: 'Bruno Ribeiro',
+      type: 'Medição de Espessura por Ultrassom e Termografia Elétrica',
+      unit: 'MG',
+      status: 'Em Andamento',
+      date: '2026-11-23',
+      StartTime: '08:00',
+      EndTime: '18:00',
+      progress: 60,
+      notes: 'Inspeção em andamento no setor primário.'
+    },
+    {
+      id: 'ord_bh_04',
+      code: 'OS-2026-BH-104',
+      client: 'Vale S.A.',
+      location: 'Casa de Compressores e Utilidades - Belo Horizonte',
+      inspector: 'Bruno Ribeiro',
+      type: 'Inspeção Técnica de Compressores e Vasos Pulmão',
+      unit: 'MG',
+      status: 'Concluída',
+      date: '2026-11-12',
+      StartTime: '08:30',
+      EndTime: '16:00',
+      progress: 100,
+      notes: 'Laudo técnico conclusivo emitido e assinado digitalmente.'
+    },
+    {
+      id: 'ord_bh_05',
+      code: 'OS-2026-BH-105',
+      client: 'Vale S.A.',
+      location: 'Parque de Tancagem e Silos Industriais - Polo BH',
+      inspector: 'Bruno Ribeiro',
+      type: 'Inspeção de Integridade Estrutural e Soldagem API 653',
+      unit: 'MG',
+      status: 'Concluída',
+      date: '2026-10-20',
+      StartTime: '08:00',
+      EndTime: '17:30',
+      progress: 100,
+      notes: 'Ensaios por partículas magnéticas e ultrassom aprovados.'
+    },
+    // Ordens de Serviço - Polo São Paulo (SP)
+    {
+      id: 'ord_sp_01',
+      code: 'OS-2026-SP-201',
+      client: 'CORACORTHE Indústria Mecânica',
+      location: 'Unidade Industrial ABC - São Bernardo do Campo/SP',
+      inspector: 'Matheus Stanley',
+      type: 'Inspeção NR-13 Periódica em Caldeiras e Vasos de Pressão',
+      unit: 'SP',
+      status: 'Agendada',
+      date: '2026-11-27',
+      StartTime: '08:30',
+      EndTime: '17:00',
+      progress: 0,
+      notes: 'Calibração de instrumentos de segurança e inspeção visual externa.'
+    },
+    {
+      id: 'ord_sp_02',
+      code: 'OS-2026-SP-202',
+      client: 'CORACORTHE Indústria Mecânica',
+      location: 'Linha de Montagem e Usinagem - São Paulo/SP',
+      inspector: 'Matheus Stanley',
+      type: 'Diligenciamento Técnico de Fabricação e Pintura Industrial',
+      unit: 'SP',
+      status: 'Em Andamento',
+      date: '2026-11-24',
+      StartTime: '09:00',
+      EndTime: '17:30',
+      progress: 65,
+      notes: 'Acompanhamento de ensaios e controle dimensional das peças.'
+    },
+    {
+      id: 'ord_sp_03',
+      code: 'OS-2026-SP-203',
+      client: 'Petrobras Transpetro',
+      location: 'Terminal Aquaviário de Santos / Cubatão - SP',
+      inspector: 'Lucas Silveira',
+      type: 'Ensaio Não Destrutivo por Ultrassom e Partículas Magnéticas',
+      unit: 'SP',
+      status: 'Agendada',
+      date: '2026-11-30',
+      StartTime: '08:00',
+      EndTime: '16:30',
+      progress: 0,
+      notes: 'Inspeção de tubulações de transferência e juntas soldadas.'
+    },
+    {
+      id: 'ord_sp_04',
+      code: 'OS-2026-SP-204',
+      client: 'CSN - Companhia Siderúrgica Nacional',
+      location: 'Pátio de Bobinas e Laminação - Polo SP',
+      inspector: 'Matheus Stanley',
+      type: 'Inspeção NR-11 em Pontes Rolantes e Equipamentos de Carga',
+      unit: 'SP',
+      status: 'Concluída',
+      date: '2026-11-15',
+      StartTime: '08:30',
+      EndTime: '16:00',
+      progress: 100,
+      notes: 'Laudo técnico conclusivo aprovado sem pendências.'
+    },
+    {
+      id: 'ord_sp_05',
+      code: 'OS-2026-SP-205',
+      client: 'CORACORTHE Indústria Mecânica',
+      location: 'Parque de Utilidades e Compressores - SP',
+      inspector: 'Lucas Silveira',
+      type: 'Medição de Espessura por Ultrassom e Termografia Elétrica',
+      unit: 'SP',
+      status: 'Concluída',
+      date: '2026-10-28',
+      StartTime: '08:00',
+      EndTime: '17:00',
+      progress: 100,
+      notes: 'Termografia e ultrassom conformes conforme normas ABNT.'
+    }
+  ];
+}
+
 export function getAllRawServiceOrders(): ServiceOrder[] {
-  if (memoryOrders) return memoryOrders;
+  if (memoryOrders && memoryOrders.length > 0) return memoryOrders;
+  const defaults = getDefaultServiceOrders();
   try {
     const stored = localStorage.getItem(ORDERS_STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored) as ServiceOrder[];
-      memoryOrders = parsed;
-      return parsed;
+      const map = new Map<string, ServiceOrder>();
+      defaults.forEach(d => map.set(d.id, d));
+      parsed.forEach(o => map.set(o.id, o));
+      const merged = Array.from(map.values());
+      memoryOrders = merged;
+      return merged;
     }
   } catch { /* ignore */ }
-  memoryOrders = [];
-  return [];
+  memoryOrders = defaults;
+  return defaults;
 }
 
 export function getServiceOrders(unitFilter?: OperationalUnit | 'ALL'): ServiceOrder[] {
@@ -865,6 +1299,116 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     updatedAt: 0,
   },
   {
+    id: 'usr_insp_anderson_aguiar',
+    name: 'Anderson Aguiar',
+    email: 'anderson.aguiar@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_bruno_marques',
+    name: 'Bruno Marques',
+    email: 'bruno.marques@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_fabio_souza',
+    name: 'Fabio Souza',
+    email: 'fabio.souza@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_jose_vitor',
+    name: 'José Vitor',
+    email: 'jose.vitor@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_junio_vagner',
+    name: 'Junio Vagner',
+    email: 'junio.vagner@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_luigi_assis',
+    name: 'Luigi Assis',
+    email: 'luigi.assis@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_mirella_taissa',
+    name: 'Mirella Taissa',
+    email: 'mirella.taissa@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_renan_mariano',
+    name: 'Renan Mariano',
+    email: 'renan.mariano@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_paulo_zozimo',
+    name: 'Paulo Zozimo',
+    email: 'paulo.zozimo@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
+    id: 'usr_insp_vitor_hugo',
+    name: 'Vitor Hugo',
+    email: 'vitor.hugo@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'inspetor',
+    unit: 'TODAS',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
+  {
     id: 'usr_admin',
     name: 'Administrador D&A',
     email: 'admin@deainspecoes.com.br',
@@ -898,9 +1442,22 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     mustChangePassword: true,
     updatedAt: 0,
   },
+  // Usuários de Clientes (São Paulo e Minas Gerais / BH)
+  {
+    id: 'usr_cliente_sp',
+    name: 'Marcos Vinicius (Operações)',
+    email: 'cliente@deainspecoes.com.br',
+    password: DEFAULT_INITIAL_PASSWORD,
+    role: 'cliente',
+    unit: 'SP',
+    company: 'CORACORTHE',
+    status: 'ativo',
+    mustChangePassword: true,
+    updatedAt: 0,
+  },
   {
     id: 'usr_cliente_mg',
-    name: 'Gestão de Qualidade Corporativa',
+    name: 'Matheus Stanley',
     email: 'cliente.mg@deainspecoes.com.br',
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'cliente',
@@ -947,9 +1504,15 @@ export function mergeSystemUsersList(existing: SystemUser[] = [], incoming: Syst
     if (LEGACY_TEST_EMAILS.has(key) && (!u.updatedAt || u.updatedAt === 0)) continue;
     const prev = map.get(key);
     if (!prev) {
-      map.set(key, u);
+      map.set(key, {
+        ...u,
+        password: u.password || DEFAULT_INITIAL_PASSWORD,
+      });
     } else if (getUserRank(u) >= getUserRank(prev)) {
-      map.set(key, u);
+      map.set(key, {
+        ...u,
+        password: u.password || prev.password || DEFAULT_INITIAL_PASSWORD,
+      });
     }
   }
 
@@ -1074,7 +1637,7 @@ export function findSystemUserByEmail(emailOrUsername: string): SystemUser | und
 
 export function updateUserPassword(email: string, newPassword: string): SystemUser | null {
   const clean = email.trim().toLowerCase();
-  const current = getSystemUsers();
+  const current = getAllRawSystemUsers();
   const nowIso = new Date().toISOString();
   const nowTs = Date.now();
   let updatedUser: SystemUser | null = null;
@@ -1113,6 +1676,7 @@ export function updateUserPassword(email: string, newPassword: string): SystemUs
       email: email.trim(),
       password: newPassword,
       role: inferredRole,
+      unit: 'SP',
       status: 'ativo',
       mustChangePassword: false,
       passwordChangedAt: nowIso,
@@ -1121,12 +1685,19 @@ export function updateUserPassword(email: string, newPassword: string): SystemUs
     nextUsers = [...current, updatedUser];
   }
 
-  saveSystemUsers(nextUsers, true);
+  memoryUsers = nextUsers;
+  try {
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(nextUsers));
+  } catch {
+    // ignore
+  }
+  window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
+  pushSyncToServer({ users: nextUsers, replaceUsers: true });
   return updatedUser;
 }
 
 export function resetUserPasswordToDefault(userId: string): SystemUser | null {
-  const current = getSystemUsers();
+  const current = getAllRawSystemUsers();
   const nowTs = Date.now();
   let resetTarget: SystemUser | null = null;
   const nextUsers = current.map(u => {
@@ -1142,7 +1713,14 @@ export function resetUserPasswordToDefault(userId: string): SystemUser | null {
     }
     return u;
   });
-  saveSystemUsers(nextUsers, true);
+  memoryUsers = nextUsers;
+  try {
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(nextUsers));
+  } catch {
+    // ignore
+  }
+  window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
+  pushSyncToServer({ users: nextUsers, replaceUsers: true });
   return resetTarget;
 }
 
@@ -1187,10 +1765,14 @@ function getCandidateSyncEndpoints(): string[] {
 // Sincronização direta com o Supabase Cloud
 async function syncToSupabase(payload: {
   forms?: InspectionForm[];
+  replaceForms?: boolean;
+  deletedFormIds?: string[];
   responses?: FormResponse[];
   expenses?: InspectorExpense[];
   clients?: SystemClient[];
+  deletedClientIds?: string[];
   orders?: ServiceOrder[];
+  deletedOrderIds?: string[];
   users?: SystemUser[];
 }): Promise<void> {
   try {
@@ -1253,6 +1835,9 @@ async function syncToSupabase(payload: {
       }));
       await supabase.from('service_orders').upsert(rows);
     }
+    if (payload.deletedOrderIds && payload.deletedOrderIds.length > 0) {
+      await supabase.from('service_orders').delete().in('id', payload.deletedOrderIds);
+    }
     if (payload.clients && payload.clients.length > 0) {
       const rows = payload.clients.map(c => ({
         id: c.id,
@@ -1269,19 +1854,53 @@ async function syncToSupabase(payload: {
       }));
       await supabase.from('clients').upsert(rows);
     }
-    if (payload.forms && payload.forms.length > 0) {
-      const rows = payload.forms.map(f => ({
-        id: f.id,
-        name: f.name,
-        description: f.description || '',
-        category: f.category || 'Geral',
-        unit: f.unit || 'TODAS',
-        status: f.status || 'published',
-        color: f.color || 'blue',
-        fields: f.fields || [],
-        updated_at: new Date().toISOString(),
-      }));
-      await supabase.from('forms').upsert(rows);
+    if (payload.deletedClientIds && payload.deletedClientIds.length > 0) {
+      await supabase.from('clients').delete().in('id', payload.deletedClientIds);
+    }
+    if ((payload.forms && payload.forms.length > 0) || (payload.deletedFormIds && payload.deletedFormIds.length > 0)) {
+      pushingFormsInFlight += 1;
+      try {
+        if (payload.forms && payload.forms.length > 0) {
+          const rows = payload.forms.map(f => ({
+            id: f.id,
+            name: f.name,
+            description: f.description || '',
+            category: f.category || 'Geral',
+            unit: f.unit || 'TODAS',
+            status: f.status || 'published',
+            color: f.color || 'blue',
+            fields: f.fields || [],
+            updated_at: new Date().toISOString(),
+          }));
+          await supabase.from('forms').upsert(rows);
+        }
+        if (payload.deletedFormIds && payload.deletedFormIds.length > 0) {
+          await supabase.from('forms').delete().in('id', payload.deletedFormIds);
+        }
+      } finally {
+        pushingFormsInFlight = Math.max(0, pushingFormsInFlight - 1);
+      }
+    }
+    if (payload.users && payload.users.length > 0) {
+      await Promise.allSettled(
+        payload.users
+          .filter(u => u && u.email && u.updatedAt && u.updatedAt > 0)
+          .map(u =>
+            supabase
+              .from('profiles')
+              .update({
+                name: u.name,
+                role: u.role,
+                status: u.status,
+                company: u.company || null,
+                unit: u.unit || 'SP',
+                must_change_password: u.mustChangePassword,
+                password_changed_at: u.passwordChangedAt || null,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('email', u.email.trim().toLowerCase())
+          )
+      );
     }
   } catch (err) {
     // Silencia erros caso as tabelas do Supabase ainda não tenham sido criadas ou esteja offline
@@ -1293,12 +1912,13 @@ async function syncFromSupabase(): Promise<boolean> {
     let hasData = false;
     const incoming: any = {};
 
-    const [respRes, expRes, ordRes, cliRes, formRes] = await Promise.allSettled([
+    const [respRes, expRes, ordRes, cliRes, formRes, profRes] = await Promise.allSettled([
       supabase.from('form_responses').select('*').order('submitted_at', { ascending: false }).limit(200),
       supabase.from('expenses').select('*').order('created_at', { ascending: false }).limit(200),
       supabase.from('service_orders').select('*').order('created_at', { ascending: false }).limit(200),
       supabase.from('clients').select('*').limit(200),
       supabase.from('forms').select('*').limit(100),
+      supabase.from('profiles').select('*').limit(200),
     ]);
 
     if (respRes.status === 'fulfilled' && !respRes.value.error && Array.isArray(respRes.value.data) && respRes.value.data.length > 0) {
@@ -1377,7 +1997,14 @@ async function syncFromSupabase(): Promise<boolean> {
       hasData = true;
     }
 
-    if (formRes.status === 'fulfilled' && !formRes.value.error && Array.isArray(formRes.value.data) && formRes.value.data.length > 0) {
+    if (
+      pushingFormsInFlight === 0 &&
+      Date.now() >= formsMutationLockUntil &&
+      formRes.status === 'fulfilled' &&
+      !formRes.value.error &&
+      Array.isArray(formRes.value.data) &&
+      formRes.value.data.length > 0
+    ) {
       incoming.forms = formRes.value.data.map((f: any) => ({
         id: f.id,
         name: f.name,
@@ -1389,6 +2016,27 @@ async function syncFromSupabase(): Promise<boolean> {
         status: f.status || 'published',
         color: f.color || 'blue',
       }));
+      hasData = true;
+    }
+
+    if (profRes.status === 'fulfilled' && !profRes.value.error && Array.isArray(profRes.value.data) && profRes.value.data.length > 0) {
+      incoming.users = profRes.value.data.map((p: any) => {
+        const updatedTs = p.updated_at ? Date.parse(p.updated_at) : 0;
+        const changedTs = p.password_changed_at ? Date.parse(p.password_changed_at) : 0;
+        return {
+          id: p.id,
+          name: p.name,
+          email: p.email,
+          password: p.must_change_password ? DEFAULT_INITIAL_PASSWORD : '',
+          role: p.role || 'inspetor',
+          status: p.status || 'ativo',
+          company: p.company || undefined,
+          unit: (p.unit as OperationalUnit) || 'SP',
+          mustChangePassword: Boolean(p.must_change_password),
+          passwordChangedAt: p.password_changed_at || undefined,
+          updatedAt: !Number.isNaN(updatedTs) && updatedTs > 0 ? updatedTs : (!Number.isNaN(changedTs) ? changedTs : 0),
+        };
+      });
       hasData = true;
     }
 
@@ -1405,6 +2053,7 @@ async function syncFromSupabase(): Promise<boolean> {
 export async function pushSyncToServer(payload: {
   forms?: InspectionForm[];
   replaceForms?: boolean;
+  deletedFormIds?: string[];
   responses?: FormResponse[];
   expenses?: InspectorExpense[];
   clients?: SystemClient[];
@@ -1449,45 +2098,65 @@ export async function syncFromServer(): Promise<boolean> {
   // 1. Puxa dados do Supabase Cloud
   const supabaseOk = await syncFromSupabase();
 
-  // 2. Puxa dos endpoints locais se disponíveis
-  const endpoints = getCandidateSyncEndpoints();
-  for (const url of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 1200);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const data = await res.json();
-        applyServerSyncData(data);
-        const localUsers = getSystemUsers();
-        const serverUsers: SystemUser[] = Array.isArray(data.users) ? data.users : [];
-        const hasNewerLocalUser = localUsers.some(lu => {
-          const luRank = getUserRank(lu);
-          if (luRank <= 0) return false;
-          const su = serverUsers.find(s => s.email?.trim().toLowerCase() === lu.email?.trim().toLowerCase());
-          return !su || luRank > getUserRank(su);
-        });
+  // 2. Puxa dos endpoints locais em paralelo (com timeout curto para não travar o login no APK)
+  const endpoints = getCandidateSyncEndpoints().filter(url => {
+    if (typeof window === 'undefined') return true;
+    // Em APK/Capacitor (http://localhost sem porta 5173), não tentar http://localhost:5173
+    const isCapacitorLocal = window.location.hostname === 'localhost' && window.location.port !== '5173';
+    if (isCapacitorLocal && url.startsWith('http://localhost:5173')) return false;
+    return true;
+  });
 
-        if (((!data.forms || data.forms.length === 0) && getAllRawForms().length > 0) || hasNewerLocalUser || serverUsers.length === 0) {
-          await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              forms: getAllRawForms(),
-              responses: getAllRawFormResponses(),
-              expenses: getAllRawExpenses(),
-              clients: getAllRawClients(),
-              orders: getAllRawServiceOrders(),
-              users: localUsers,
-            }),
-          });
+  try {
+    const results = await Promise.allSettled(
+      endpoints.map(async (url) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 700);
+        try {
+          const res = await fetch(url, { signal: controller.signal });
+          if (!res.ok) throw new Error('not ok');
+          const data = await res.json();
+          return { url, data };
+        } finally {
+          clearTimeout(timer);
         }
-        return true;
+      })
+    );
+
+    const winner = results.find(
+      (r): r is PromiseFulfilledResult<{ url: string; data: any }> => r.status === 'fulfilled'
+    );
+
+    if (winner) {
+      const { url, data } = winner.value;
+      applyServerSyncData(data);
+      const localUsers = getAllRawSystemUsers();
+      const serverUsers: SystemUser[] = Array.isArray(data.users) ? data.users : [];
+      const hasNewerLocalUser = localUsers.some(lu => {
+        const luRank = getUserRank(lu);
+        if (luRank <= 0) return false;
+        const su = serverUsers.find(s => s.email?.trim().toLowerCase() === lu.email?.trim().toLowerCase());
+        return !su || luRank > getUserRank(su);
+      });
+
+      if (((!data.forms || data.forms.length === 0) && getAllRawForms().length > 0) || hasNewerLocalUser || serverUsers.length === 0) {
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            forms: getAllRawForms(),
+            responses: getAllRawFormResponses(),
+            expenses: getAllRawExpenses(),
+            clients: getAllRawClients(),
+            orders: getAllRawServiceOrders(),
+            users: localUsers,
+          }),
+        }).catch(() => {});
       }
-    } catch {
-      // Tenta o próximo endpoint
+      return true;
     }
+  } catch {
+    // Offline ou sem servidor LAN ativo
   }
   return supabaseOk;
 }
@@ -1496,7 +2165,9 @@ function applyServerSyncData(data: any): void {
   if (!data) return;
 
   if (Array.isArray(data.forms) && data.forms.length > 0) {
-    const rawForms = data.forms.map((f: any) => ({ ...f, unit: f.unit || 'TODAS' }));
+    const rawForms = ensureBuiltInForms(
+      data.forms.map((f: any) => ({ ...f, unit: f.unit || 'TODAS' }))
+    );
     idbSet(STORAGE_KEY, rawForms).catch(() => {});
     const currentStr = localStorage.getItem(STORAGE_KEY);
     const nextStr = JSON.stringify(rawForms);
@@ -1507,7 +2178,7 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.users) && data.users.length > 0) {
-    const currentLocal = memoryUsers || DEFAULT_SYSTEM_USERS;
+    const currentLocal = getAllRawSystemUsers();
     const mergedUsers = mergeSystemUsersList(currentLocal, data.users);
     memoryUsers = mergedUsers;
     try {
@@ -1685,7 +2356,43 @@ if (typeof window !== 'undefined') {
     syncFromServer();
   })();
 
-  // Polling a cada 3 segundos
+  // Sincronização em tempo real via Supabase Realtime + retomada de foco/rede
+  try {
+    supabase
+      .channel('da-realtime-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'forms' }, () => {
+        syncFromSupabase();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'service_orders' }, () => {
+        syncFromSupabase();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'form_responses' }, () => {
+        syncFromSupabase();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, () => {
+        syncFromSupabase();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, () => {
+        syncFromSupabase();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
+        syncFromSupabase();
+      })
+      .subscribe();
+  } catch {
+    // ignore se Realtime estiver indisponível
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      syncFromServer();
+    }
+  });
+  window.addEventListener('online', () => {
+    syncFromServer();
+  });
+
+  // Polling automático a cada 3 segundos (garante comunicação contínua Web <-> APK)
   setInterval(() => { syncFromServer(); }, 3000);
 }
 

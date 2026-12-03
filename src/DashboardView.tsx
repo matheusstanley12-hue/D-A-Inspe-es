@@ -37,7 +37,7 @@ const CorporateTooltip = ({ active, payload, label }: any) => {
   return null;
 };
 
-export default function DashboardView() {
+export default function DashboardView({ onNavigate }: { onNavigate?: (menu: string) => void }) {
   const [orders, setOrders] = useState<ServiceOrder[]>(() => getServiceOrders());
   const [responses, setResponses] = useState<FormResponse[]>(() => getFormResponses());
   const [expenses, setExpenses] = useState<InspectorExpense[]>(() => getExpenses());
@@ -211,39 +211,67 @@ export default function DashboardView() {
 
       {/* Resumo Executivo (Cards) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col">
+        <div 
+          onClick={() => {
+            onNavigate?.('Relatorios');
+            toast.success('Visualizando Relatórios Técnicos e Laudos.');
+          }}
+          className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group"
+          title="Clique para ver os Relatórios e Laudos"
+        >
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-3 flex items-center">
             <Activity size={12} className="mr-1.5 text-blue-600" /> Total Inspecionado
           </span>
           <div className="flex items-end justify-between mt-auto">
-            <h3 className="text-3xl font-black text-gray-900">{totalInspecionado}<span className="text-sm font-medium text-gray-400 ml-1">O.S.</span></h3>
+            <h3 className="text-3xl font-black text-gray-900 group-hover:text-blue-600 transition-colors">{totalInspecionado}<span className="text-sm font-medium text-gray-400 ml-1">O.S.</span></h3>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col">
+        <div 
+          onClick={() => {
+            onNavigate?.('Clientes');
+            toast.success('Visualizando Gestão de Clientes.');
+          }}
+          className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col hover:border-indigo-400 hover:shadow-md transition-all cursor-pointer group"
+          title="Clique para gerenciar Clientes"
+        >
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-3 flex items-center">
             <FileText size={12} className="mr-1.5 text-indigo-600" /> Cliente Destaque
           </span>
           <div className="flex items-end justify-between mt-auto">
-            <h3 className="text-lg font-extrabold text-gray-900 truncate" title={clienteDestaque}>{clienteDestaque}</h3>
+            <h3 className="text-lg font-extrabold text-gray-900 group-hover:text-indigo-600 transition-colors truncate" title={clienteDestaque}>{clienteDestaque}</h3>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col">
+        <div 
+          onClick={() => {
+            onNavigate?.('Inspetores');
+            toast.success('Visualizando Reembolsos e Trajetos dos Inspetores.');
+          }}
+          className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group"
+          title="Clique para ver despesas e comprovantes de campo"
+        >
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-3 flex items-center">
             <DollarSign size={12} className="mr-1.5 text-emerald-600" /> Reembolsos Campo
           </span>
           <div className="flex items-end justify-between mt-auto">
-            <h3 className="text-2xl font-extrabold text-[#1e3a8a]">R$ {totalReembolsos.toFixed(2)}</h3>
+            <h3 className="text-2xl font-extrabold text-[#1e3a8a] group-hover:text-emerald-600 transition-colors">R$ {totalReembolsos.toFixed(2)}</h3>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col">
+        <div 
+          onClick={() => {
+            onNavigate?.('Inspetores');
+            toast.success('Visualizando Inspetores no Mapa.');
+          }}
+          className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col hover:border-violet-400 hover:shadow-md transition-all cursor-pointer group"
+          title="Clique para ver Inspetores e GPS ao vivo"
+        >
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-3 flex items-center">
             <Users size={12} className="mr-1.5 text-violet-600" /> Efetivo em Campo
           </span>
           <div className="flex items-end justify-between mt-auto">
-            <h3 className="text-3xl font-black text-gray-900">{totalInspetores}<span className="text-sm font-medium text-gray-400 ml-1">Insp.</span></h3>
+            <h3 className="text-3xl font-black text-gray-900 group-hover:text-violet-600 transition-colors">{totalInspetores}<span className="text-sm font-medium text-gray-400 ml-1">Insp.</span></h3>
           </div>
         </div>
       </div>

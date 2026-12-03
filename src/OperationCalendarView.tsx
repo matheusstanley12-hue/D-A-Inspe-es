@@ -12,7 +12,8 @@ import {
   getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getSystemUsers, USERS_CHANGE_EVENT, type SystemUser,
   getFormResponses, RESPONSES_CHANGE_EVENT, type FormResponse,
-  getClients, CLIENTS_CHANGE_EVENT, type SystemClient
+  getClients, CLIENTS_CHANGE_EVENT, type SystemClient,
+  getActiveUnit
 } from './stores/formulariosStore';
 
 const locales = {
@@ -453,10 +454,50 @@ export default function OperationCalendarView() {
             </div>
             
             {/* Footer */}
-            <div className="border-t border-gray-200 p-4 bg-gray-50 flex items-center justify-end">
+            <div className="border-t border-gray-200 p-4 bg-gray-50 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                {selectedEvent.status !== 'Concluída' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetOrder = orders.find(o => o.code === selectedEvent.os || String(o.id) === String(selectedEvent.id));
+                        if (targetOrder) {
+                          upsertServiceOrder({ ...targetOrder, status: 'Em Andamento', progress: 50 });
+                          toast.success(`O.S. ${targetOrder.code} atualizada para "Em Andamento"!`);
+                        } else {
+                          toast.error('Ordem não encontrada na base.');
+                        }
+                        setSelectedEvent(null);
+                      }}
+                      className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 rounded-xl text-white font-bold text-xs cursor-pointer shadow-xs transition-colors flex items-center gap-1.5"
+                    >
+                      <Clock size={13} /> Em Andamento
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetOrder = orders.find(o => o.code === selectedEvent.os || String(o.id) === String(selectedEvent.id));
+                        if (targetOrder) {
+                          upsertServiceOrder({ ...targetOrder, status: 'Concluída', progress: 100 });
+                          toast.success(`O.S. ${targetOrder.code} marcada como "Concluída"!`);
+                        } else {
+                          toast.error('Ordem não encontrada na base.');
+                        }
+                        setSelectedEvent(null);
+                      }}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 rounded-xl text-white font-bold text-xs cursor-pointer shadow-xs transition-colors flex items-center gap-1.5"
+                    >
+                      <Check size={13} strokeWidth={3} /> Concluir Atendimento
+                    </button>
+                  </>
+                )}
+              </div>
+
               <button 
                 onClick={() => setSelectedEvent(null)} 
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-xl text-slate-700 font-bold text-xs cursor-pointer"
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-xl text-slate-700 font-bold text-xs cursor-pointer ml-auto"
               >
                 Fechar
               </button>
@@ -509,6 +550,7 @@ export default function OperationCalendarView() {
                   inspector: inspector || 'Inspetor D&A',
                   type,
                   location,
+                  unit: getActiveUnit(),
                   status: 'Agendada',
                   date,
                   StartTime,

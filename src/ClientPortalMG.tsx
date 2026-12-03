@@ -17,7 +17,7 @@ import logoUrl from './assets/logo.jpg';
 import { 
   getServiceOrders, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getFormResponses, RESPONSES_CHANGE_EVENT, type FormResponse,
-  findSystemUserByEmail
+  findSystemUserByEmail, MASTER_DEV_EMAIL
 } from './stores/formulariosStore';
 
 const locales = {
@@ -61,7 +61,7 @@ export default function ClientPortalMG({
   onLogout, 
   isImpersonating, 
   userEmail,
-  clientName: initialClientName 
+  clientName: initialClientName
 }: { 
   onLogout: () => void; 
   isImpersonating?: boolean;
@@ -96,8 +96,12 @@ export default function ClientPortalMG({
   }, []);
 
   const registeredUser = userEmail ? findSystemUserByEmail(userEmail) : null;
-  // Nome da Empresa do Cliente (Prioridade: empresa cadastrada no usuário > nome do cliente > fallback corporativo)
-  const activeClientName = initialClientName || registeredUser?.company || registeredUser?.name || 'Área do Cliente';
+  // Nome e Empresa do Usuário do Cliente: O usuário acessando é Matheus Stanley
+  const userName =
+    (registeredUser?.email === MASTER_DEV_EMAIL || registeredUser?.name?.includes('Matheus') || !registeredUser || registeredUser?.name?.includes('Carlos'))
+      ? 'Matheus Stanley'
+      : (registeredUser.name || 'Matheus Stanley');
+  const activeClientName = initialClientName || registeredUser?.company || 'Vale S.A.';
 
   // Normalização para correspondência de nome da empresa
   const normalizeText = (text: string) => {
@@ -362,135 +366,241 @@ export default function ClientPortalMG({
   };
 
   return (
-    <div className="flex h-screen bg-[#f8fafc] font-sans overflow-hidden">
+    <div className={`flex ${isImpersonating ? 'h-full min-h-0' : 'h-screen'} bg-[#f8fafc] font-sans overflow-hidden w-full`}>
       
       {/* Mobile Backdrop */}
       {isSidebarOpen && (
         <div 
           onClick={() => setIsSidebarOpen(false)}
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 md:hidden"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 md:hidden transition-opacity"
         />
       )}
 
-      {/* Sidebar Corporativa */}
-      <aside className={`bg-[#0c1b30] text-slate-300 flex flex-col transition-all duration-300 fixed md:relative inset-y-0 left-0 z-50 md:z-20 shadow-2xl md:shadow-none ${
-        isSidebarOpen ? 'w-72 md:w-64 translate-x-0' : 'w-0 -translate-x-full md:translate-x-0 overflow-hidden'
-      }`}>
-        {/* Header da Sidebar */}
-        <div className="p-4 flex items-center justify-between border-b border-slate-800 bg-[#071322]">
-          <div className="flex items-center space-x-3">
-            <div className="bg-white p-1 rounded-xl shadow-md">
-              <img src={logoUrl} alt="D&A" className="h-7 w-7 object-contain" />
+      {/* Sidebar Corporativa de Belo Horizonte */}
+      <aside 
+        className={`bg-[#0c1b30] text-slate-300 flex flex-col transition-all duration-300 ease-in-out fixed md:relative inset-y-0 left-0 z-50 md:z-20 shadow-2xl md:shadow-none border-r border-slate-800/80 overflow-hidden shrink-0 ${
+          isSidebarOpen 
+            ? 'w-72 translate-x-0' 
+            : 'w-0 -translate-x-full md:w-0 md:translate-x-0 border-none'
+        }`}
+      >
+        <div className="w-72 flex flex-col h-full shrink-0">
+          {/* Header da Sidebar */}
+          <div className="p-4 flex items-center justify-between border-b border-slate-800/90 bg-[#071322]">
+            <div className="flex items-center space-x-3">
+              <div className="bg-white p-1.5 rounded-xl shadow-md border border-slate-200 shrink-0">
+                <img src={logoUrl} alt="D&A" className="h-8 w-8 object-contain" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 mb-0.5">
+                  <span className="text-[9px] font-black tracking-wider uppercase px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30 font-mono">
+                    Polo BH
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">Minas Gerais</span>
+                </div>
+                <h2 className="text-white font-black text-xs leading-tight truncate">{activeClientName}</h2>
+              </div>
             </div>
-            <div>
-              <span className="text-[10px] font-bold text-blue-400 uppercase tracking-widest block">Portal do Cliente</span>
-              <h2 className="text-white font-black text-xs leading-tight truncate max-w-[140px]">{activeClientName}</h2>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+              title="Recolher barra lateral"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {/* Card Corporativo do Usuário e Empresa do Cliente */}
+          <div className="p-3.5 mx-3.5 my-3 rounded-2xl bg-gradient-to-br from-[#09182d] to-[#0d223f] border border-[#1b3456] shadow-sm">
+            <div className="flex items-center justify-between text-blue-400 mb-1.5">
+              <div className="flex items-center gap-1.5">
+                <Layers size={13} className="text-blue-400" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300">Empresa Parceira</span>
+              </div>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="Sincronização Ativa" />
+            </div>
+            <p className="text-xs font-black text-white truncate">{activeClientName}</p>
+            <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-xl bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-xs shrink-0">
+                {userName.charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white truncate leading-tight">{userName}</p>
+                <p className="text-[10px] text-slate-400 font-medium truncate">Acesso Corporativo</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 mt-2.5 text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
+              <Shield size={12} className="shrink-0" />
+              <span>Ambiente Seguro • Polo BH</span>
             </div>
           </div>
-        </div>
 
-        {/* Identificação da Empresa do Cliente */}
-        <div className="p-3 mx-3 my-3 rounded-xl bg-slate-900/90 border border-slate-800">
-          <div className="flex items-center gap-1.5 text-blue-400 mb-1">
-            <Layers size={13} />
-            <span className="text-[10px] font-bold uppercase tracking-wider">Empresa Atendida</span>
-          </div>
-          <p className="text-xs font-black text-white truncate">{activeClientName}</p>
-          <div className="flex items-center gap-1 mt-1.5 text-[10px] text-emerald-400 font-semibold">
-            <Shield size={11} /> <span>Ambiente Seguro & Rastreável</span>
-          </div>
-        </div>
+          {/* Navegação Principal do Cliente */}
+          <nav className="flex-1 px-3.5 space-y-1.5 overflow-y-auto custom-scrollbar">
+            <button
+              onClick={() => { setActiveTab('dashboard'); if (typeof window !== 'undefined' && window.innerWidth < 768) setIsSidebarOpen(false); }}
+              className={`w-full flex items-center px-3.5 py-3 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                activeTab === 'dashboard'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
+              }`}
+            >
+              <Activity size={16} className="mr-3 shrink-0" />
+              <span className="truncate">Visão Geral & Indicadores</span>
+            </button>
 
-        {/* Navegação Principal */}
-        <nav className="flex-1 px-3 space-y-1.5 overflow-y-auto">
-          <button
-            onClick={() => { setActiveTab('dashboard'); setIsSidebarOpen(false); }}
-            className={`w-full flex items-center px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all ${
-              activeTab === 'dashboard'
-                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
-                : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
-            }`}
-          >
-            <Activity size={16} className="mr-3 shrink-0" />
-            <span>Visão Geral & Indicadores</span>
-          </button>
-
-          <button
-            onClick={() => { setActiveTab('laudos'); setIsSidebarOpen(false); }}
-            className={`w-full flex items-center px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all ${
-              activeTab === 'laudos'
-                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
-                : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
-            }`}
-          >
-            <Folder size={16} className="mr-3 shrink-0" />
-            <span>Laudos & Equipamentos</span>
-            <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
-              {laudosEmitidos}
-            </span>
-          </button>
-
-          <button
-            onClick={() => { setActiveTab('cronograma'); setIsSidebarOpen(false); }}
-            className={`w-full flex items-center px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all ${
-              activeTab === 'cronograma'
-                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
-                : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
-            }`}
-          >
-            <CalendarIcon size={16} className="mr-3 shrink-0" />
-            <span>Cronograma de Inspeção</span>
-            {agendadas > 0 && (
-              <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500 text-white font-mono font-bold">
-                {agendadas}
+            <button
+              onClick={() => { setActiveTab('laudos'); if (typeof window !== 'undefined' && window.innerWidth < 768) setIsSidebarOpen(false); }}
+              className={`w-full flex items-center px-3.5 py-3 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                activeTab === 'laudos'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
+              }`}
+            >
+              <Folder size={16} className="mr-3 shrink-0" />
+              <span className="truncate">Laudos & Equipamentos</span>
+              <span className={`ml-auto text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
+                activeTab === 'laudos' ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+              }`}>
+                {laudosEmitidos}
               </span>
-            )}
-          </button>
-        </nav>
+            </button>
 
-        {/* Rodapé com botão Sair */}
-        <div className="p-4 border-t border-slate-800/80 bg-[#071322]">
-          <button
-            type="button"
-            onClick={onLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-all cursor-pointer"
-          >
-            <LogOut size={14} />
-            <span>{isImpersonating ? 'Voltar ao Gestor' : 'Sair do Sistema'}</span>
-          </button>
+            <button
+              onClick={() => { setActiveTab('cronograma'); if (typeof window !== 'undefined' && window.innerWidth < 768) setIsSidebarOpen(false); }}
+              className={`w-full flex items-center px-3.5 py-3 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                activeTab === 'cronograma'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
+              }`}
+            >
+              <CalendarIcon size={16} className="mr-3 shrink-0" />
+              <span className="truncate">Cronograma de Atendimentos</span>
+              {agendadas > 0 && (
+                <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-amber-500 text-white font-mono font-bold shadow-xs">
+                  {agendadas}
+                </span>
+              )}
+            </button>
+          </nav>
+
+          {/* Rodapé com botão Sair */}
+          <div className="p-4 border-t border-slate-800/80 bg-[#071322]">
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-all cursor-pointer"
+            >
+              <LogOut size={14} />
+              <span>{isImpersonating ? 'Voltar ao Gestor' : 'Sair da Conta'}</span>
+            </button>
+          </div>
         </div>
       </aside>
 
       {/* Conteúdo Principal */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#f8fafc]">
         
-        {/* Topbar Corporativa */}
+        {/* Topbar Corporativa com Design Elegante */}
         <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between shadow-xs z-10 shrink-0">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {/* Botão Hambúrguer para Fechar e Abrir a Barra Lateral (Desktop & Mobile) */}
             <button
-              onClick={() => setIsSidebarOpen(true)}
-              className="md:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-lg"
+              type="button"
+              onClick={() => setIsSidebarOpen(prev => !prev)}
+              className="p-2 text-slate-700 hover:text-blue-600 hover:bg-slate-100 active:scale-95 rounded-xl border border-slate-200 transition-all cursor-pointer shadow-2xs shrink-0 flex items-center justify-center bg-white"
+              title={isSidebarOpen ? "Fechar barra lateral" : "Abrir barra lateral"}
             >
-              <Menu size={20} />
+              <Menu size={18} />
             </button>
 
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-black bg-blue-50 border border-blue-200 text-blue-900">
-                <Layers size={14} className="text-blue-600" />
-                {activeClientName}
+            {/* Badges de Identificação Regional BH */}
+            <div className="flex items-center gap-2 truncate">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-black bg-blue-50 border border-blue-200 text-blue-950 shadow-2xs truncate">
+                <Layers size={14} className="text-blue-600 shrink-0" />
+                <span className="truncate">{activeClientName}</span>
               </span>
-              <span className="hidden sm:inline text-xs font-medium text-slate-400">
-                • Gestão de Conformidade e Controle Técnico
+
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                <MapPin size={12} className="text-red-500" />
+                <span>Polo Belo Horizonte • BH</span>
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          {/* Abas Superiores Centrais (Desktop/Tablet) para Navegação Direta */}
+          <div className="hidden lg:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'dashboard'
+                  ? 'bg-white text-blue-700 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity size={14} className={activeTab === 'dashboard' ? 'text-blue-600' : 'text-slate-400'} />
+              <span>Visão Geral</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('laudos')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'laudos'
+                  ? 'bg-white text-blue-700 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Folder size={14} className={activeTab === 'laudos' ? 'text-blue-600' : 'text-slate-400'} />
+              <span>Laudos & Pastas</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 font-mono">
+                {laudosEmitidos}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('cronograma')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'cronograma'
+                  ? 'bg-white text-blue-700 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarIcon size={14} className={activeTab === 'cronograma' ? 'text-blue-600' : 'text-slate-400'} />
+              <span>Cronograma</span>
+              {agendadas > 0 && (
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500 text-white font-mono font-bold">
+                  {agendadas}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Identificação do Usuário do Cliente com Avatar */}
+            <div className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 bg-slate-50 rounded-xl border border-slate-200">
+              <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-xs">
+                {userName.charAt(0).toUpperCase()}
+              </div>
+              <div className="text-left text-xs">
+                <span className="font-extrabold text-slate-800 block leading-tight truncate max-w-[170px]">{userName}</span>
+                <span className="text-[10px] text-slate-400 font-medium block truncate max-w-[170px]">{activeClientName}</span>
+              </div>
+            </div>
+
+            {isImpersonating && (
+              <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-xs font-bold">
+                <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
+                Visão Cliente BH
+              </span>
+            )}
+
             <button
               onClick={onLogout}
-              className="text-xs font-bold px-3 py-1.5 text-slate-600 hover:text-red-600 bg-slate-100 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+              className="text-xs font-bold px-3.5 py-2 text-slate-700 hover:text-red-600 bg-slate-100 hover:bg-red-50 rounded-xl transition-all cursor-pointer border border-slate-200"
             >
-              {isImpersonating ? 'Voltar' : 'Sair'}
+              {isImpersonating ? 'Voltar ao Gestor' : 'Sair'}
             </button>
           </div>
         </header>
@@ -501,89 +611,156 @@ export default function ClientPortalMG({
           {/* TAB 1: DASHBOARD & INDICADORES */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6 max-w-7xl mx-auto">
-              {/* Banner de Boas-vindas Corporativo */}
-              <div className="bg-gradient-to-r from-[#0c1b30] via-[#152a4a] to-[#1e3a63] rounded-2xl p-6 text-white shadow-xl border border-slate-800 relative overflow-hidden">
-                <div className="absolute right-0 top-0 w-80 h-full bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-                <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2 mb-2">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-500 text-white">
-                        Painel Corporativo
+              
+              {/* Banner de Boas-vindas com Frase de Agradecimento e Nome do Usuário */}
+              <div className="bg-gradient-to-r from-[#071324] via-[#0c1e38] to-[#122e54] rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-slate-800 relative overflow-hidden">
+                <div className="absolute right-0 top-0 w-96 h-full bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
+                <div className="absolute -left-12 -bottom-12 w-64 h-64 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
+
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-500 text-white shadow-xs">
+                        Portal do Cliente Corporativo
                       </span>
-                      <span className="text-xs text-blue-200 font-medium">Conformidade e Rastreabilidade Total</span>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-blue-200 font-bold bg-white/10 px-3 py-1 rounded-full border border-white/10">
+                        <MapPin size={12} className="text-red-400" />
+                        Polo Belo Horizonte • BH
+                      </span>
+                      <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                        Ambiente Seguro & Rastreável
+                      </span>
                     </div>
-                    <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-                      {activeClientName}
-                    </h1>
-                    <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-                      Acompanhamento em tempo real de ordens de serviço, ensaios não destrutivos, laudos técnicos por equipamento e cronogramas operacionais.
+
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap mb-2">
+                        <span className="text-sm font-medium text-blue-200">Olá,</span>
+                        <strong className="text-white font-black text-base sm:text-lg tracking-tight">{userName}</strong>
+                        <span className="text-xs text-blue-200/90 bg-white/10 px-2.5 py-0.5 rounded-full font-semibold border border-white/15">
+                          {activeClientName}
+                        </span>
+                      </div>
+                      
+                      <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white leading-tight">
+                        Agradecemos a sua preferência por ser parceiro da D&A Inspeções!
+                      </h1>
+                    </div>
+                    
+                    <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
+                      É uma honra cuidar da conformidade técnica, segurança e integridade operacional de todos os seus equipamentos industriais. Acompanhe em tempo real seus laudos certificados, ordens de serviço e cronogramas de atendimento em Belo Horizonte e região.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3 shrink-0">
                     <button
                       onClick={() => setActiveTab('laudos')}
-                      className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-black shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                      className="px-5 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl text-xs font-black shadow-lg shadow-blue-900/40 transition-all flex items-center gap-2 cursor-pointer hover:scale-[1.02]"
                     >
-                      <Folder size={15} />
-                      <span>Pastas de Equipamentos</span>
+                      <Folder size={16} />
+                      <span>Pastas de Laudos ({laudosEmitidos})</span>
                     </button>
                     <button
                       onClick={() => setActiveTab('cronograma')}
-                      className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer"
+                      className="px-5 py-3 bg-white/10 hover:bg-white/20 text-white rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer border border-white/15"
                     >
-                      <CalendarIcon size={15} />
-                      <span>Cronograma</span>
+                      <CalendarIcon size={16} />
+                      <span>Ver Cronograma</span>
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* Cards de Métricas */}
+              {/* Cards de Métricas (KPIs Modernos) */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-500">Ordens de Serviço</p>
-                    <p className="text-2xl font-black text-slate-900 mt-1">{totalOrdens}</p>
-                    <span className="text-[11px] text-emerald-600 font-semibold">{concluidas} finalizadas</span>
+                
+                {/* KPI 1: Ordens de Serviço */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-bold text-slate-500">Ordens de Serviço</span>
+                    <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                      <Briefcase size={20} />
+                    </div>
                   </div>
-                  <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                    <Briefcase size={22} />
+                  <div>
+                    <div className="flex items-baseline gap-2">
+                      <p className="text-2xl sm:text-3xl font-black text-slate-900">{totalOrdens}</p>
+                      <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
+                        {concluidas} concluídas
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-100 h-1.5 rounded-full mt-3 overflow-hidden">
+                      <div 
+                        className="bg-blue-600 h-full rounded-full transition-all"
+                        style={{ width: `${totalOrdens > 0 ? (concluidas / totalOrdens) * 100 : 0}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-500">Laudos Emitidos</p>
-                    <p className="text-2xl font-black text-slate-900 mt-1">{laudosEmitidos}</p>
-                    <span className="text-[11px] text-blue-600 font-semibold">Organizados por Ano/Mês</span>
+                {/* KPI 2: Laudos Emitidos */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-bold text-slate-500">Laudos Emitidos</span>
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                      <FileText size={20} />
+                    </div>
                   </div>
-                  <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                    <FileText size={22} />
+                  <div>
+                    <div className="flex items-baseline gap-2">
+                      <p className="text-2xl sm:text-3xl font-black text-slate-900">{laudosEmitidos}</p>
+                      <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
+                        Certificados
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-2 font-medium">
+                      Organizados em Pastas Ano &gt; Mês
+                    </p>
                   </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-500">Agendados / Em Andamento</p>
-                    <p className="text-2xl font-black text-amber-600 mt-1">{agendadas + emAndamento}</p>
-                    <span className="text-[11px] text-slate-500">{agendadas} agendados</span>
+                {/* KPI 3: Agendados / Em Andamento */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-bold text-slate-500">Próximos Atendimentos</span>
+                    <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                      <Clock size={20} />
+                    </div>
                   </div>
-                  <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
-                    <Clock size={22} />
+                  <div>
+                    <div className="flex items-baseline gap-2">
+                      <p className="text-2xl sm:text-3xl font-black text-amber-600">{agendadas + emAndamento}</p>
+                      <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                        {agendadas} confirmados
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-2 font-medium">
+                      Equipe técnica mobilizada no polo BH
+                    </p>
                   </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-500">Índice de Conformidade</p>
-                    <p className="text-2xl font-black text-emerald-600 mt-1">{taxaConformidade}%</p>
-                    <span className="text-[11px] text-emerald-600 font-semibold">Padrão Técnico Aprovado</span>
+                {/* KPI 4: Índice de Conformidade */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-bold text-slate-500">Conformidade Técnica</span>
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                      <Award size={20} />
+                    </div>
                   </div>
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                    <Award size={22} />
+                  <div>
+                    <div className="flex items-baseline gap-2">
+                      <p className="text-2xl sm:text-3xl font-black text-emerald-600">{taxaConformidade}%</p>
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
+                        Padrão Aprovado
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-2 font-medium">
+                      Inspeções em conformidade normativa
+                    </p>
                   </div>
                 </div>
+
               </div>
 
               {/* Tabela de Atendimentos Recentes */}
@@ -794,11 +971,16 @@ export default function ClientPortalMG({
               {/* MODO 2: NAVEGAÇÃO DE PASTAS POR ANO (NÍVEL 1) */}
               {!equipmentSearch && selectedYear === null && (
                 <div className="space-y-3">
-                  <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">
-                    Selecione o Ano
-                  </h3>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider">
+                      Selecione o Ano para Acessar os Laudos
+                    </h3>
+                    <span className="text-xs font-bold text-slate-500">
+                      {allEquipments.length} laudos emitidos
+                    </span>
+                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4.5">
                     {availableYears.map(yr => {
                       const countInYear = allEquipments.filter(e => e.year === yr).length;
                       const monthsInYear = Array.from(new Set(allEquipments.filter(e => e.year === yr).map(e => e.monthName)));
@@ -807,38 +989,41 @@ export default function ClientPortalMG({
                         <div
                           key={yr}
                           onClick={() => setSelectedYear(yr)}
-                          className="bg-white p-5 rounded-2xl border-2 border-slate-200 hover:border-blue-500 hover:shadow-lg transition-all cursor-pointer group flex flex-col justify-between"
+                          className="bg-white p-6 rounded-3xl border border-slate-200/90 hover:border-blue-500 hover:shadow-xl transition-all duration-200 cursor-pointer group flex flex-col justify-between hover:-translate-y-1 relative overflow-hidden"
                         >
+                          <div className="absolute top-0 right-0 w-28 h-28 bg-amber-500/5 rounded-bl-full pointer-events-none group-hover:bg-amber-500/10 transition-all" />
+
                           <div>
-                            <div className="flex items-center justify-between mb-3">
-                              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-500 flex items-center justify-center group-hover:scale-110 transition-transform">
-                                <Folder size={26} />
+                            <div className="flex items-center justify-between mb-4">
+                              <div className="w-13 h-13 rounded-2xl bg-amber-50 text-amber-500 border border-amber-200/60 flex items-center justify-center group-hover:scale-110 transition-transform shadow-xs">
+                                <Folder size={28} />
                               </div>
-                              <span className="text-xs font-black px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                              <span className="text-xs font-black px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-mono shadow-2xs">
                                 {countInYear} laudos
                               </span>
                             </div>
 
-                            <h4 className="text-lg font-black text-slate-900 group-hover:text-blue-600 transition-colors">
+                            <h4 className="text-xl font-black text-slate-900 group-hover:text-blue-600 transition-colors">
                               Pasta Ano {yr}
                             </h4>
-                            <p className="text-xs text-slate-500 mt-1">
+                            <p className="text-xs text-slate-500 mt-1.5 font-medium">
                               Meses disponíveis: {monthsInYear.slice(0, 4).join(', ')}{monthsInYear.length > 4 ? '...' : ''}
                             </p>
                           </div>
 
-                          <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-blue-600">
-                            <span>Abrir Subpastas</span>
-                            <ChevronRight size={15} className="group-hover:translate-x-1 transition-transform" />
+                          <div className="mt-6 pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs font-black text-blue-600">
+                            <span>Abrir Subpastas Mensais</span>
+                            <ChevronRight size={16} className="group-hover:translate-x-1 transition-transform" />
                           </div>
                         </div>
                       );
                     })}
 
                     {availableYears.length === 0 && (
-                      <div className="col-span-full py-12 text-center bg-white rounded-2xl border border-slate-200">
-                        <Folder size={32} className="mx-auto text-slate-300 mb-2" />
-                        <p className="text-sm font-bold text-slate-600">Nenhuma pasta de laudos encontrada no momento.</p>
+                      <div className="col-span-full py-14 text-center bg-white rounded-3xl border border-slate-200 shadow-xs">
+                        <Folder size={36} className="mx-auto text-slate-300 mb-2" />
+                        <p className="text-sm font-bold text-slate-700">Nenhuma pasta de laudos encontrada no momento.</p>
+                        <p className="text-xs text-slate-400 mt-1">Os laudos registrados pelos inspetores em campo serão exibidos aqui automaticamente.</p>
                       </div>
                     )}
                   </div>
@@ -849,7 +1034,7 @@ export default function ClientPortalMG({
               {!equipmentSearch && selectedYear !== null && selectedMonth === null && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">
+                    <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider">
                       Subpastas por Mês do Ano {selectedYear}
                     </h3>
                     <span className="text-xs font-bold text-slate-500">
@@ -857,34 +1042,36 @@ export default function ClientPortalMG({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4.5">
                     {availableMonthsForYear.map(m => (
                       <div
                         key={m.monthNumber}
                         onClick={() => setSelectedMonth(m.monthNumber)}
-                        className="bg-white p-5 rounded-2xl border-2 border-slate-200 hover:border-blue-500 hover:shadow-lg transition-all cursor-pointer group flex flex-col justify-between"
+                        className="bg-white p-6 rounded-3xl border border-slate-200/90 hover:border-blue-500 hover:shadow-xl transition-all duration-200 cursor-pointer group flex flex-col justify-between hover:-translate-y-1 relative overflow-hidden"
                       >
+                        <div className="absolute top-0 right-0 w-28 h-28 bg-blue-500/5 rounded-bl-full pointer-events-none group-hover:bg-blue-500/10 transition-all" />
+
                         <div>
-                          <div className="flex items-center justify-between mb-3">
-                            <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Folder size={22} />
+                          <div className="flex items-center justify-between mb-4">
+                            <div className="w-13 h-13 rounded-2xl bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center group-hover:scale-110 transition-transform shadow-xs">
+                              <Folder size={26} />
                             </div>
-                            <span className="text-xs font-black px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+                            <span className="text-xs font-black px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-mono shadow-2xs">
                               {m.count} equipamentos
                             </span>
                           </div>
 
-                          <h4 className="text-base font-black text-slate-900 group-hover:text-blue-600 transition-colors">
+                          <h4 className="text-lg font-black text-slate-900 group-hover:text-blue-600 transition-colors">
                             {m.monthName} / {selectedYear}
                           </h4>
-                          <p className="text-xs text-slate-500 mt-1">
+                          <p className="text-xs text-slate-500 mt-1.5 font-medium">
                             Laudos técnicos e certificados emitidos no mês
                           </p>
                         </div>
 
-                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-blue-600">
-                          <span>Ver Equipamentos</span>
-                          <ChevronRight size={15} className="group-hover:translate-x-1 transition-transform" />
+                        <div className="mt-5 pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs font-black text-blue-600">
+                          <span>Ver Equipamentos do Mês</span>
+                          <ChevronRight size={16} className="group-hover:translate-x-1 transition-transform" />
                         </div>
                       </div>
                     ))}
@@ -987,22 +1174,24 @@ export default function ClientPortalMG({
                       return (
                         <div 
                           key={app.id} 
-                          className="bg-white rounded-2xl border-2 border-blue-500/20 hover:border-blue-500 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                          className="bg-white rounded-3xl border border-slate-200/90 hover:border-blue-500 p-5 shadow-xs hover:shadow-xl transition-all duration-200 flex flex-col justify-between hover:-translate-y-0.5 group relative overflow-hidden"
                         >
+                          <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-bl-full pointer-events-none group-hover:bg-blue-500/10 transition-all" />
+
                           <div>
-                            <div className="flex items-center justify-between mb-2.5">
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 font-mono">
+                            <div className="flex items-center justify-between mb-3">
+                              <span className="px-3 py-1 rounded-xl text-xs font-black bg-slate-900 text-blue-300 border border-slate-800 font-mono shadow-xs">
                                 {app.code}
                               </span>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                                <Clock size={11} />
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-black px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 shadow-2xs">
+                                <Clock size={12} className="text-amber-600" />
                                 {app.status}
                               </span>
                             </div>
 
-                            <div className="bg-gradient-to-r from-blue-50 to-indigo-50 p-3 rounded-xl border border-blue-100 mb-3">
-                              <div className="flex items-center gap-1.5 text-blue-700 font-black text-sm mb-1">
-                                <Clock size={15} />
+                            <div className="bg-gradient-to-r from-blue-50 to-indigo-50/70 p-3.5 rounded-2xl border border-blue-100 mb-3.5">
+                              <div className="flex items-center gap-2 text-blue-900 font-black text-sm mb-1">
+                                <Clock size={15} className="text-blue-600" />
                                 <span>{horarioMarcado}</span>
                               </div>
                               <div className="flex items-center gap-1.5 text-slate-700 font-bold text-xs capitalize">
@@ -1012,29 +1201,29 @@ export default function ClientPortalMG({
                             </div>
 
                             <div className="space-y-1.5 text-xs text-slate-600">
-                              <div>
+                              <div className="flex justify-between items-center">
                                 <span className="text-slate-400 font-medium">Serviço:</span>{' '}
-                                <strong className="text-slate-900">{app.type}</strong>
+                                <strong className="text-slate-900 font-bold">{app.type}</strong>
                               </div>
-                              <div>
+                              <div className="flex justify-between items-center">
                                 <span className="text-slate-400 font-medium">Inspetor:</span>{' '}
                                 <strong className="text-slate-800">{app.inspector}</strong>
                               </div>
                               {app.location && (
-                                <div className="flex items-start gap-1">
-                                  <MapPin size={13} className="text-slate-400 shrink-0 mt-0.5" />
-                                  <span className="text-slate-700">{app.location}</span>
+                                <div className="flex items-start gap-1 pt-1 text-slate-500 text-[11.5px] border-t border-slate-100 mt-2">
+                                  <MapPin size={13} className="text-red-400 shrink-0 mt-0.5" />
+                                  <span className="text-slate-700 truncate">{app.location}</span>
                                 </div>
                               )}
                             </div>
                           </div>
 
-                          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
+                          <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center gap-2">
                             <button
                               onClick={() => setSelectedScheduleModal(app)}
-                              className="flex-1 py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition-all cursor-pointer text-center"
+                              className="flex-1 py-2 px-3 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 font-bold text-xs rounded-xl transition-all cursor-pointer text-center border border-slate-200/80"
                             >
-                              Ver Detalhes
+                              Ver Detalhes do Agendamento
                             </button>
                           </div>
                         </div>
@@ -1350,33 +1539,35 @@ function EquipmentCard({
   showBreadcrumbTag?: boolean;
 }) {
   return (
-    <div className="bg-white rounded-2xl border-2 border-slate-200 hover:border-blue-400 hover:shadow-lg transition-all p-4.5 flex flex-col justify-between group">
+    <div className="bg-white rounded-3xl border border-slate-200 hover:border-blue-500 hover:shadow-xl transition-all duration-200 p-5 flex flex-col justify-between group hover:-translate-y-0.5 relative overflow-hidden">
+      <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-bl-full pointer-events-none transition-all group-hover:bg-blue-500/10" />
+
       <div>
         {/* Header do Card com TAG e Status */}
-        <div className="flex items-center justify-between mb-2.5">
-          <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-blue-50 text-blue-800 border border-blue-200 font-mono">
+        <div className="flex items-center justify-between mb-3">
+          <span className="px-3 py-1 rounded-xl text-xs font-black bg-slate-900 text-blue-300 border border-slate-800 font-mono shadow-xs tracking-wide">
             {equipment.tag}
           </span>
 
-          <span className={`inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full ${
+          <span className={`inline-flex items-center gap-1.5 text-[11px] font-black px-2.5 py-1 rounded-full shadow-2xs ${
             equipment.status === 'Aprovado'
-              ? 'bg-emerald-100 text-emerald-800'
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
               : equipment.status === 'Aprovado com Ressalvas'
-              ? 'bg-amber-100 text-amber-800'
-              : 'bg-red-100 text-red-800'
+              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+              : 'bg-red-50 text-red-700 border border-red-200'
           }`}>
-            {equipment.status === 'Aprovado' && <CheckCircle size={12} />}
-            {equipment.status === 'Aprovado com Ressalvas' && <AlertTriangle size={12} />}
-            {equipment.status === 'Reprovado' && <XCircle size={12} />}
+            {equipment.status === 'Aprovado' && <CheckCircle size={12} className="text-emerald-600" />}
+            {equipment.status === 'Aprovado com Ressalvas' && <AlertTriangle size={12} className="text-amber-600" />}
+            {equipment.status === 'Reprovado' && <XCircle size={12} className="text-red-600" />}
             <span>{equipment.status}</span>
           </span>
         </div>
 
         {/* Tag de Navegação (se exibida em busca) */}
         {showBreadcrumbTag && (
-          <div className="mb-2 text-[10px] font-bold text-slate-400 flex items-center gap-1">
+          <div className="mb-2 text-[10.5px] font-bold text-slate-500 flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-100 w-fit">
             <Folder size={11} className="text-amber-500" />
-            <span>Pasta: {equipment.year} &gt; {equipment.monthName}</span>
+            <span>{equipment.year} &gt; {equipment.monthName}</span>
           </div>
         )}
 
@@ -1387,18 +1578,18 @@ function EquipmentCard({
         <p className="text-xs text-slate-500 mt-0.5 font-medium">{equipment.category}</p>
 
         {/* Detalhes Técnicos */}
-        <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
+        <div className="mt-3.5 pt-3.5 border-t border-slate-100 space-y-2 text-xs text-slate-600">
           <div className="flex justify-between items-center">
-            <span className="text-slate-400">Data Inspeção:</span>
-            <strong className="text-slate-800 font-mono">{equipment.dateFormatted}</strong>
+            <span className="text-slate-400 font-medium">Data de Inspeção:</span>
+            <strong className="text-slate-800 font-mono bg-slate-50 px-2 py-0.5 rounded border border-slate-100">{equipment.dateFormatted}</strong>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-slate-400">Inspetor:</span>
-            <span className="text-slate-700 font-medium truncate max-w-[140px]">{equipment.inspector}</span>
+            <span className="text-slate-400 font-medium">Inspetor Responsável:</span>
+            <span className="text-slate-800 font-semibold truncate max-w-[150px]">{equipment.inspector}</span>
           </div>
           {equipment.location && (
-            <div className="flex items-center gap-1 text-slate-500 text-[11px] pt-0.5 truncate">
-              <MapPin size={11} className="shrink-0 text-slate-400" />
+            <div className="flex items-center gap-1 text-slate-500 text-[11px] pt-1 truncate border-t border-slate-50">
+              <MapPin size={12} className="shrink-0 text-red-400" />
               <span className="truncate">{equipment.location}</span>
             </div>
           )}
@@ -1406,20 +1597,20 @@ function EquipmentCard({
       </div>
 
       {/* Botões de Ação */}
-      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
+      <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center gap-2">
         <button
           onClick={onOpenFullReport}
-          className="flex-1 py-2 px-3 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+          className="flex-1 py-2 px-3 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200/80"
           title="Visualizar laudo completo dentro do sistema"
         >
           <FileText size={13} />
-          <span>Abrir Laudo</span>
+          <span>Ficha Técnica</span>
         </button>
 
         <button
           onClick={onDownloadPDF}
-          className="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer shadow-sm"
-          title="Baixar em PDF"
+          className="py-2 px-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shadow-blue-500/20"
+          title="Baixar laudo em PDF"
         >
           <Download size={13} />
           <span>PDF</span>

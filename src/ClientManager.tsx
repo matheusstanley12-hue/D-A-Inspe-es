@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { Search, Plus, Edit2, Trash2, X, MapPin, Briefcase, Phone, Mail } from 'react-feather';
 import toast from 'react-hot-toast';
-import { getClients, saveClients, CLIENTS_CHANGE_EVENT, type SystemClient } from './stores/formulariosStore';
+import { getClients, saveClients, CLIENTS_CHANGE_EVENT, type SystemClient, getActiveUnit } from './stores/formulariosStore';
 
 export default function ClientManager() {
   const [clients, setClients] = useState<SystemClient[]>(() => getClients());
@@ -70,6 +70,7 @@ export default function ClientManager() {
         phone,
         address,
         activeOvs: 0,
+        unit: getActiveUnit(),
         status: 'ativo',
         createdAt: new Date().toISOString(),
       };

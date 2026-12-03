@@ -187,7 +187,11 @@ export default defineConfig({
                 if (Array.isArray(payload.forms)) {
                   current.forms = payload.replaceForms
                     ? payload.forms
-                    : mergeById(current.forms || [], payload.forms)
+                    : mergeById(
+                        current.forms || [],
+                        payload.forms,
+                        Array.isArray(payload.deletedFormIds) ? payload.deletedFormIds : []
+                      )
                 }
                 if (Array.isArray(payload.responses)) {
                   current.responses = mergeById(current.responses || [], payload.responses)
