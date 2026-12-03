@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addSystemPDFHeader } from './utils/pdfHeader';
+import { downloadCsv } from './utils/csv';
 import { 
   getClients, CLIENTS_CHANGE_EVENT, type SystemClient,
   getFormResponses, RESPONSES_CHANGE_EVENT, type FormResponse,
@@ -108,7 +109,7 @@ export default function BoletimView() {
   const selectedMonthIndex = selectedMonth ? MONTHS.indexOf(selectedMonth) : -1;
 
   const filteredBoletins = boletins.filter(b => {
-    const matchesCompany = !selectedCompany || b.empresa.toLowerCase().includes(selectedCompany.toLowerCase());
+    const matchesCompany = !selectedCompany || (b.empresa || '').toLowerCase().includes(selectedCompany.toLowerCase());
     const matchesMonth = selectedMonthIndex === -1 || b.monthIndex === selectedMonthIndex;
     if (!matchesCompany || !matchesMonth) return false;
 
@@ -131,21 +132,12 @@ export default function BoletimView() {
       }
       
       if (format === 'excel') {
-        const headers = "O.S.;Inspetor;Equipamento;Data Realização;Horário;Empresa\n";
-        const rows = filteredBoletins.map(b => 
-          `${b.os};${b.inspector};${b.equipamento};${b.data};${b.horario};${b.empresa}`
-        ).join("\n");
-        const csvContent = "\uFEFF" + headers + rows;
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', `Boletim_${selectedCompany}_${selectedMonth}_${new Date().getTime()}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        
+        const suffix = new Date().toISOString().slice(0, 10);
+        downloadCsv(
+          `Boletim_${selectedCompany}_${selectedMonth}_${suffix}.csv`,
+          ['O.S.', 'Inspetor', 'Equipamento', 'Data Realização', 'Horário', 'Empresa'],
+          filteredBoletins.map(b => [b.os, b.inspector, b.equipamento, b.data, b.horario, b.empresa])
+        );
         toast.success('Boletim gerado em EXCEL com sucesso!');
       } else if (format === 'pdf') {
         const doc = new jsPDF();
@@ -208,7 +200,7 @@ export default function BoletimView() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
             {companiesList.map(company => {
-              const count = boletins.filter(b => b.empresa.toLowerCase().includes(company.toLowerCase())).length;
+              const count = boletins.filter(b => (b.empresa || '').toLowerCase().includes(company.toLowerCase())).length;
               return (
                 <div 
                   key={company}
@@ -250,7 +242,7 @@ export default function BoletimView() {
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
           {MONTHS.map((month, idx) => {
-            const count = boletins.filter(b => b.empresa.toLowerCase().includes(selectedCompany.toLowerCase()) && b.monthIndex === idx).length;
+            const count = boletins.filter(b => (b.empresa || '').toLowerCase().includes(selectedCompany.toLowerCase()) && b.monthIndex === idx).length;
             return (
               <div 
                 key={month}

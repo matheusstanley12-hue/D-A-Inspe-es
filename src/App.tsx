@@ -14,19 +14,84 @@ import {
   syncFromServer,
   DEFAULT_INITIAL_PASSWORD,
   MASTER_DEV_EMAIL,
-  MASTER_DEV_PASSWORD,
   getActiveUnit,
   setActiveUnit,
   UNIT_CHANGE_EVENT,
   type OperationalUnit,
   type SystemUser
 } from './stores/formulariosStore';
+import { verifyMasterDevPassword, verifyUserPassword } from './utils/passwordHash';
+
+interface InitialSessionState {
+  isAuthenticated: boolean;
+  isMasterDev: boolean;
+  showDevUserSelector: boolean;
+  role: 'gestor' | 'inspetor' | 'cliente' | null;
+  email: string;
+  unit: OperationalUnit;
+  resolvedUnitToSync: OperationalUnit | null;
+}
+
+function readInitialSavedSession(): InitialSessionState {
+  const fallbackUnit = getActiveUnit();
+  try {
+    const savedSessionRaw = localStorage.getItem('da_active_session');
+    if (savedSessionRaw) {
+      const saved = JSON.parse(savedSessionRaw);
+
+      if (saved?.isMasterDev || saved?.email === MASTER_DEV_EMAIL) {
+        return {
+          isAuthenticated: true,
+          isMasterDev: true,
+          showDevUserSelector: true,
+          role: null,
+          email: '',
+          unit: fallbackUnit,
+          resolvedUnitToSync: null,
+        };
+      }
+
+      if (saved?.email && saved?.role) {
+        const user = findSystemUserByEmail(saved.email, false);
+        if (!user || user.status !== 'inativo') {
+          const email = user?.email || saved.email;
+          const resolvedUnit: OperationalUnit =
+            saved.unit ||
+            (user?.unit && user.unit !== 'TODAS' ? user.unit : undefined) ||
+            (email.toLowerCase().includes('.mg') || (user?.company && user.company.toLowerCase().includes('vale')) ? 'MG' : 'SP');
+          return {
+            isAuthenticated: true,
+            isMasterDev: false,
+            showDevUserSelector: false,
+            role: saved.role,
+            email,
+            unit: resolvedUnit,
+            resolvedUnitToSync: resolvedUnit,
+          };
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    isAuthenticated: false,
+    isMasterDev: false,
+    showDevUserSelector: false,
+    role: null,
+    email: '',
+    unit: fallbackUnit,
+    resolvedUnitToSync: null,
+  };
+}
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [userRole, setUserRole] = useState<'gestor' | 'inspetor' | 'cliente' | null>(null);
-  const [userEmail, setUserEmail] = useState('');
-  const [activeUnit, setActiveUnitState] = useState<OperationalUnit>(() => getActiveUnit());
+  const [initialSession] = useState<InitialSessionState>(() => readInitialSavedSession());
+  const [isAuthenticated, setIsAuthenticated] = useState(initialSession.isAuthenticated);
+  const [userRole, setUserRole] = useState<'gestor' | 'inspetor' | 'cliente' | null>(initialSession.role);
+  const [userEmail, setUserEmail] = useState(initialSession.email);
+  const [activeUnit, setActiveUnitState] = useState<OperationalUnit>(initialSession.unit);
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [pendingFirstAccess, setPendingFirstAccess] = useState<PendingFirstAccessUser | null>(null);
@@ -36,64 +101,14 @@ function App() {
     window.addEventListener(UNIT_CHANGE_EVENT, onUnit);
     return () => window.removeEventListener(UNIT_CHANGE_EVENT, onUnit);
   }, []);
-  
+
   // Controle Exclusivo do Programador do Sistema (Matheus Stanley)
-  const [isMasterDevLoggedIn, setIsMasterDevLoggedIn] = useState(false);
-  const [showDevUserSelector, setShowDevUserSelector] = useState(false);
+  const [isMasterDevLoggedIn, setIsMasterDevLoggedIn] = useState(initialSession.isMasterDev);
+  const [showDevUserSelector, setShowDevUserSelector] = useState(initialSession.showDevUserSelector);
 
   useEffect(() => {
-    // Parâmetro de URL para testes, pré-visualizações ou deep links
-    const params = new URLSearchParams(window.location.search);
-    const roleParam = params.get('role');
-    const unitParam = params.get('unit');
-    if (unitParam === 'MG' || unitParam === 'SP') {
-      setActiveUnit(unitParam);
-    }
-    if (roleParam === 'inspetor' || roleParam === 'gestor' || roleParam === 'cliente') {
-      setUserRole(roleParam);
-      if (roleParam === 'cliente') {
-        setUserEmail(unitParam === 'MG' ? 'cliente.mg@deainspecoes.com.br' : 'cliente@dainspecoes.com.br');
-      } else if (roleParam === 'inspetor') {
-        setUserEmail(unitParam === 'MG' ? 'inspetor.mg@deainspecoes.com.br' : 'matheus.stanley12@gmail.com');
-      } else {
-        setUserEmail(unitParam === 'MG' ? 'gestor.mg@deainspecoes.com.br' : 'admin@dainspecoes.com.br');
-      }
-      setIsAuthenticated(true);
-      setIsMasterDevLoggedIn(true);
-      return;
-    }
-
-    // Restaura sessão persistida no dispositivo (APK / Navegador)
-    try {
-      const savedSessionRaw = localStorage.getItem('da_active_session');
-      if (savedSessionRaw) {
-        const saved = JSON.parse(savedSessionRaw);
-
-        // Se for o Programador Matheus Stanley: abre diretamente a tela de seleção de usuários!
-        if (saved?.isMasterDev || saved?.email === MASTER_DEV_EMAIL) {
-          setIsMasterDevLoggedIn(true);
-          setShowDevUserSelector(true);
-          setIsAuthenticated(true);
-          return;
-        }
-
-        if (saved?.email && saved?.role) {
-          const user = findSystemUserByEmail(saved.email);
-          if (!user || user.status !== 'inativo') {
-            setUserRole(saved.role);
-            setUserEmail(user?.email || saved.email);
-            const resolvedUnit: OperationalUnit =
-              saved.unit ||
-              (user?.unit && user.unit !== 'TODAS' ? user.unit : undefined) ||
-              ((user?.email || saved.email).toLowerCase().includes('.mg') || (user?.company && user.company.toLowerCase().includes('vale')) ? 'MG' : 'SP');
-            setActiveUnit(resolvedUnit);
-            setIsAuthenticated(true);
-            return;
-          }
-        }
-      }
-    } catch {
-      // ignore
+    if (initialSession.resolvedUnitToSync && initialSession.resolvedUnitToSync !== getActiveUnit()) {
+      setActiveUnit(initialSession.resolvedUnitToSync);
     }
 
     // Check if there is an active Supabase session
@@ -107,7 +122,7 @@ function App() {
           return;
         }
 
-        const localUser = findSystemUserByEmail(email);
+        const localUser = findSystemUserByEmail(email, false);
         const metadataRole = session.user.user_metadata?.role || localUser?.role;
         const role: 'gestor' | 'inspetor' | 'cliente' =
           metadataRole === 'inspetor'
@@ -136,7 +151,7 @@ function App() {
     }).catch((err) => {
       console.warn('Supabase getSession network status:', err?.message || err);
     });
-  }, []);
+  }, [initialSession.resolvedUnitToSync]);
 
   const handleLogin = async (email: string, pass: string) => {
     setLoginError('');
@@ -151,7 +166,8 @@ function App() {
     // Acesso Exclusivo do Programador Master do Sistema (Matheus Stanley)
     // Mostra antes de acessar o APK a tela de seleção de qual usuário deseja visualizar
     if (cleanEmail === MASTER_DEV_EMAIL || cleanEmail === 'matheus.stanley12' || cleanEmail === 'matheus') {
-      if (cleanPass === MASTER_DEV_PASSWORD) {
+      if (verifyMasterDevPassword(cleanPass)) {
+        supabase.auth.signInWithPassword({ email: MASTER_DEV_EMAIL, password: cleanPass }).catch(() => {});
         setIsMasterDevLoggedIn(true);
         setShowDevUserSelector(true);
         setIsAuthenticated(true);
@@ -176,7 +192,7 @@ function App() {
         new Promise(resolve => setTimeout(resolve, 4000)),
       ]);
 
-      let registeredUser = findSystemUserByEmail(cleanEmail);
+      let registeredUser = findSystemUserByEmail(cleanEmail, false);
 
       if (registeredUser) {
         if (registeredUser.status === 'inativo') {
@@ -203,12 +219,8 @@ function App() {
           resolvedUnit = 'MG';
         }
 
-        // Validação da senha cadastrada localmente/sincronizada
-        const expectedPassword = registeredUser.mustChangePassword
-          ? DEFAULT_INITIAL_PASSWORD
-          : registeredUser.password;
-
-        if (cleanPass !== expectedPassword) {
+        // Validação da senha cadastrada localmente/sincronizada (via hash SHA-256 ou senha inicial padrão)
+        if (!verifyUserPassword(registeredUser, cleanPass, DEFAULT_INITIAL_PASSWORD)) {
           // Caso o usuário tenha trocado a senha em outro computador em outra rede (via Supabase),
           // verificamos no Supabase se a nova senha pessoal digitada é válida!
           try {
@@ -275,6 +287,16 @@ function App() {
           toast('Primeiro acesso! Crie sua nova senha pessoal para continuar.', { icon: '🔐' });
           return;
         }
+
+        // Garante sessão autenticada no Supabase para sincronização com RLS rigoroso
+        supabase.auth
+          .signInWithPassword({ email: registeredUser.email, password: cleanPass })
+          .then(({ data, error }) => {
+            if (!error && data?.user) {
+              syncFromServer().catch(() => {});
+            }
+          })
+          .catch(() => {});
 
         setActiveUnit(resolvedUnit);
         setUserRole(mappedRole);
@@ -362,6 +384,7 @@ function App() {
         try {
           localStorage.setItem('da_active_session', JSON.stringify({ email: cleanEmail, role: determinedRole, unit: resolvedUnit }));
         } catch {}
+        syncFromServer().catch(() => {});
         toast.success(`Bem-vindo ao D&A Inspeções! Acesso liberado.`);
       } else {
         setLoginError('Usuário não encontrado ou senha incorreta.');
@@ -397,19 +420,39 @@ function App() {
     // Atualiza na store local e sincroniza com o servidor
     const updatedUser = updateUserPassword(targetEmail, newPass);
 
-    // Tenta atualizar também no Supabase (garante sessão antes de atualizar)
+    // Tenta atualizar também no Supabase (garante sessão antes de atualizar ou provisiona usuário inicial)
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData?.session) {
-        await supabase.auth.signInWithPassword({
+        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
           email: targetEmail,
           password: DEFAULT_INITIAL_PASSWORD,
         });
+        if (signInErr || !signInData?.session) {
+          await supabase.auth.signUp({
+            email: targetEmail,
+            password: newPass,
+            options: {
+              data: {
+                name: targetName,
+                role: targetRole,
+                must_change_password: false,
+              },
+            },
+          });
+        } else {
+          await supabase.auth.updateUser({
+            password: newPass,
+            data: { must_change_password: false },
+          });
+        }
+      } else {
+        await supabase.auth.updateUser({
+          password: newPass,
+          data: { must_change_password: false },
+        });
       }
-      await supabase.auth.updateUser({
-        password: newPass,
-        data: { must_change_password: false },
-      });
+      syncFromServer().catch(() => {});
     } catch {
       // ignore se offline
     }

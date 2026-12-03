@@ -11,7 +11,6 @@ const LEGACY_TEST_EMAILS = new Set([
   'testeinspetor@gmail.com',
 ])
 const MASTER_DEV_EMAIL = 'matheus.stanley12@gmail.com'
-const MASTER_DEV_PASSWORD = '35215415'
 const LEGACY_TEST_IDS = new Set([
   'resp_default_001',
   'usr_2',
@@ -40,14 +39,14 @@ function sanitizeSyncData(raw: any) {
             return {
               ...u,
               name: 'Matheus Stanley',
-              password: MASTER_DEV_PASSWORD,
+              password: '',
               role: 'gestor',
               status: 'ativo',
               mustChangePassword: false,
               updatedAt: Math.max(Number(u.updatedAt) || 0, 1),
             }
           }
-          return u
+          return { ...u, password: '' }
         })
     : null
 
@@ -139,7 +138,7 @@ function mergeUsers(existing: any[] = [], incoming: any[] = [], deletedIds: stri
       ...prev,
       name: 'Matheus Stanley',
       email: MASTER_DEV_EMAIL,
-      password: MASTER_DEV_PASSWORD,
+      password: '',
       role: 'gestor',
       status: 'ativo',
       mustChangePassword: false,
@@ -159,27 +158,62 @@ export default defineConfig({
       name: 'da-sync-api',
       configureServer(server) {
         server.middlewares.use('/api/sync', (req, res) => {
-          res.setHeader('Access-Control-Allow-Origin', '*')
+          const origin = String(req.headers.origin || '')
+          const isAllowedOrigin =
+            !origin ||
+            /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(origin) ||
+            origin === 'capacitor://localhost'
+          if (isAllowedOrigin && origin) {
+            res.setHeader('Access-Control-Allow-Origin', origin)
+          }
+          res.setHeader('Vary', 'Origin')
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
           res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
 
           if (req.method === 'OPTIONS') {
-            res.statusCode = 204
+            res.statusCode = isAllowedOrigin ? 204 : 403
             res.end()
             return
           }
 
+          if (!isAllowedOrigin) {
+            res.statusCode = 403
+            res.end(JSON.stringify({ error: 'Origin not allowed' }))
+            return
+          }
+
+          const redactSyncUsers = (data: any) => ({
+            ...data,
+            users: Array.isArray(data?.users)
+              ? data.users.map((u: any) => ({ ...u, password: '' }))
+              : data?.users,
+          })
+
           if (req.method === 'GET') {
             const current = readSyncData()
             res.setHeader('Content-Type', 'application/json')
-            res.end(JSON.stringify(current))
+            res.end(JSON.stringify(redactSyncUsers(current)))
             return
           }
 
           if (req.method === 'POST') {
+            const MAX_BODY_BYTES = 25 * 1024 * 1024
             let body = ''
-            req.on('data', chunk => { body += chunk })
+            let bodyBytes = 0
+            let tooLarge = false
+            req.on('data', chunk => {
+              if (tooLarge) return
+              bodyBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk))
+              if (bodyBytes > MAX_BODY_BYTES) {
+                tooLarge = true
+                res.statusCode = 413
+                res.end(JSON.stringify({ error: 'Payload too large' }))
+                return
+              }
+              body += chunk
+            })
             req.on('end', () => {
+              if (tooLarge) return
               try {
                 const payload = JSON.parse(body || '{}')
                 const current = readSyncData()
@@ -228,7 +262,7 @@ export default defineConfig({
                 writeSyncData(current)
 
                 res.setHeader('Content-Type', 'application/json')
-                res.end(JSON.stringify(current))
+                res.end(JSON.stringify(redactSyncUsers(current)))
               } catch (e: any) {
                 res.statusCode = 400
                 res.end(JSON.stringify({ error: e?.message || 'Invalid JSON' }))

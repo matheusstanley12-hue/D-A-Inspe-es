@@ -295,13 +295,17 @@ export default function CalendarView({ onNavigate }: { onNavigate?: (menu: strin
           <div className="flex-1 space-y-3">
             {inspectorsList.length > 0 ? (
               inspectorsList.map((insp) => {
-                const activeOrder = orders.find(o => o.inspector.toLowerCase().includes(insp.name.toLowerCase()) && o.status === 'Em Andamento');
+                const inspName = (insp.name || '').trim().toLowerCase();
+                const activeOrder = orders.find(o => {
+                  const oInsp = (o.inspector || '').trim().toLowerCase();
+                  return !!inspName && oInsp.includes(inspName) && o.status === 'Em Andamento';
+                });
                 const isOnline = !!activeOrder;
                 return (
                   <div key={insp.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs">
-                        {insp.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+                        {(insp.name || 'I').split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'I'}
                       </div>
                       <div>
                         <p className="text-sm font-bold text-gray-900">{insp.name}</p>

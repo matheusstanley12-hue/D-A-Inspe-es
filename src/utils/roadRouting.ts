@@ -78,3 +78,53 @@ export async function fetchRoadRoute(
   };
   return fallbackResult;
 }
+
+/**
+ * Resolução de Coordenadas para Cidades e Polos Industriais
+ */
+export function resolveOrderCoordinates(locationOrClient?: string, index: number = 0): [number, number] {
+  if (!locationOrClient) return [-19.9208, -43.9378];
+  const q = locationOrClient.toLowerCase();
+  if (q.includes('betim')) return [-19.9678, -44.1983];
+  if (q.includes('contagem')) return [-19.9387, -44.0298];
+  if (q.includes('nova lima')) return [-19.9858, -43.8469];
+  if (q.includes('santa luzia')) return [-19.7698, -43.8514];
+  if (q.includes('sabará') || q.includes('sabara')) return [-19.8898, -43.8058];
+  if (q.includes('sete lagoas')) return [-19.4608, -44.2468];
+  if (q.includes('ipatinga')) return [-19.4688, -42.5367];
+  if (q.includes('ouro branco')) return [-20.5218, -43.6914];
+  if (q.includes('congonhas')) return [-20.4997, -43.8569];
+  if (q.includes('são paulo') || q.includes('sao paulo') || q.includes(' sp')) return [-23.5505, -46.6333];
+  if (q.includes('rio de janeiro') || q.includes(' rj')) return [-22.9068, -43.1729];
+  if (q.includes('macaé') || q.includes('macae')) return [-22.3768, -41.7869];
+  if (q.includes('santos')) return [-23.9618, -46.3322];
+  if (q.includes('vitória') || q.includes('vitoria') || q.includes('tubarão') || q.includes('tubarao')) return [-20.3155, -40.3128];
+
+  // Variação determinística no anel metropolitano da Sede (BH)
+  const angle = (index * 65 * Math.PI) / 180;
+  const radius = 0.035 + (index * 0.015);
+  return [
+    -19.9320 + Math.sin(angle) * radius,
+    -43.9380 + Math.cos(angle) * radius
+  ];
+}
+
+/**
+ * Abrir Navegação GPS Oficial no Google Maps
+ */
+export function openGoogleMapsTurnByTurn(target: string | [number, number]) {
+  const destination = Array.isArray(target)
+    ? `${target[0]},${target[1]}`
+    : encodeURIComponent(target);
+  window.open(`https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * Abrir Navegação no Waze
+ */
+export function openWazeTurnByTurn(target: string | [number, number]) {
+  const q = Array.isArray(target)
+    ? `${target[0]},${target[1]}`
+    : encodeURIComponent(target);
+  window.open(`https://waze.com/ul?q=${q}&navigate=yes`, '_blank', 'noopener,noreferrer');
+}

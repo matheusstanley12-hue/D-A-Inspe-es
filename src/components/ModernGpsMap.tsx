@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
@@ -6,7 +6,11 @@ import {
   Navigation, MapPin, Compass, Maximize2, Minimize2, 
   Play
 } from 'react-feather';
-import { fetchRoadRoute } from '../utils/roadRouting';
+import {
+  fetchRoadRoute,
+  openGoogleMapsTurnByTurn,
+  openWazeTurnByTurn
+} from '../utils/roadRouting';
 
 // Fix padrão de ícones do Leaflet
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -167,64 +171,33 @@ function estimateTravelTime(distanceKm: number): string {
   return `${hours}h ${remMinutes}m`;
 }
 
-// Resolução Inteligente de Coordenadas para Cidades e Polos Industriais
-export function resolveOrderCoordinates(locationOrClient?: string, index: number = 0): [number, number] {
-  if (!locationOrClient) return [-19.9208, -43.9378];
-  const q = locationOrClient.toLowerCase();
-  if (q.includes('betim')) return [-19.9678, -44.1983];
-  if (q.includes('contagem')) return [-19.9387, -44.0298];
-  if (q.includes('nova lima')) return [-19.9858, -43.8469];
-  if (q.includes('santa luzia')) return [-19.7698, -43.8514];
-  if (q.includes('sabará') || q.includes('sabara')) return [-19.8898, -43.8058];
-  if (q.includes('sete lagoas')) return [-19.4608, -44.2468];
-  if (q.includes('ipatinga')) return [-19.4688, -42.5367];
-  if (q.includes('ouro branco')) return [-20.5218, -43.6914];
-  if (q.includes('congonhas')) return [-20.4997, -43.8569];
-  if (q.includes('são paulo') || q.includes('sao paulo') || q.includes(' sp')) return [-23.5505, -46.6333];
-  if (q.includes('rio de janeiro') || q.includes(' rj')) return [-22.9068, -43.1729];
-  if (q.includes('macaé') || q.includes('macae')) return [-22.3768, -41.7869];
-  if (q.includes('santos')) return [-23.9618, -46.3322];
-  if (q.includes('vitória') || q.includes('vitoria') || q.includes('tubarão') || q.includes('tubarao')) return [-20.3155, -40.3128];
-  
-  // Variação determinística no anel metropolitano da Sede (BH)
-  const angle = (index * 65 * Math.PI) / 180;
-  const radius = 0.035 + (index * 0.015);
-  return [
-    -19.9320 + Math.sin(angle) * radius,
-    -43.9380 + Math.cos(angle) * radius
-  ];
-}
-
-// Abrir Navegação GPS Oficial no Google Maps
-export function openGoogleMapsTurnByTurn(target: string | [number, number]) {
-  const destination = Array.isArray(target)
-    ? `${target[0]},${target[1]}`
-    : encodeURIComponent(target);
-  window.open(`https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`, '_blank');
-}
-
-// Abrir Navegação no Waze
-export function openWazeTurnByTurn(target: string | [number, number]) {
-  const q = Array.isArray(target)
-    ? `${target[0]},${target[1]}`
-    : encodeURIComponent(target);
-  window.open(`https://waze.com/ul?q=${q}&navigate=yes`, '_blank');
-}
-
 // Controlador de Zoom e Centralização Dinâmica do Leaflet
 function MapController({ 
   center, 
   zoom, 
-  flyTrigger 
+  flyTrigger,
+  externalFocusCoords
 }: { 
   center: [number, number]; 
   zoom: number; 
   flyTrigger: number;
+  externalFocusCoords: [number, number] | null;
 }) {
   const map = useMap();
   useEffect(() => {
-    map.flyTo(center, zoom, { duration: 1.2, easeLinearity: 0.25 });
+    if (flyTrigger > 0) {
+      map.flyTo(center, zoom, { duration: 1.2, easeLinearity: 0.25 });
+    }
   }, [flyTrigger, center, zoom, map]);
+
+  const focusLat = externalFocusCoords?.[0];
+  const focusLng = externalFocusCoords?.[1];
+  useEffect(() => {
+    if (focusLat !== undefined && focusLng !== undefined) {
+      map.flyTo([focusLat, focusLng], 15, { duration: 1.2, easeLinearity: 0.25 });
+    }
+  }, [focusLat, focusLng, map]);
+
   return null;
 }
 
@@ -259,17 +232,33 @@ export default function ModernGpsMap({
   const [gpsActive, setGpsActive] = useState<boolean>(false);
 
   // Roteamento Real por Ruas e Rodovias (OSRM Engine - Curvas e Traçado Real)
-  const [roadGeometry, setRoadGeometry] = useState<[number, number][]>([]);
-  const [roadDistanceKm, setRoadDistanceKm] = useState<number | null>(null);
-  const [roadDurationMin, setRoadDurationMin] = useState<number | null>(null);
+  const [roadResult, setRoadResult] = useState<{
+    key: string;
+    coords: [number, number][];
+    distanceKm: number;
+    durationMin: number;
+  } | null>(null);
 
   // Controle de Visualização no Mapa
   const [mapCenter, setMapCenter] = useState<[number, number]>(initialCenter);
   const [mapZoom, setMapZoom] = useState<number>(initialZoom);
   const [flyTrigger, setFlyTrigger] = useState<number>(0);
 
-  // Ponto Selecionado Atualmente
-  const [selectedPoint, setSelectedPoint] = useState<MapPoint | null>(null);
+  // Ponto Selecionado Atualmente (sincronizado com prop externa ou clique manual)
+  const [manualSelection, setManualSelection] = useState<{
+    propId: string | null;
+    point: MapPoint | null;
+  } | null>(null);
+
+  const propSelectedPoint = useMemo(
+    () => (selectedPointId ? points.find(p => p.id === selectedPointId) ?? null : null),
+    [selectedPointId, points]
+  );
+
+  const selectedPoint =
+    manualSelection && manualSelection.propId === (selectedPointId ?? null)
+      ? manualSelection.point
+      : propSelectedPoint;
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -305,19 +294,6 @@ export default function ModernGpsMap({
     };
   }, [enableLiveGps]);
 
-  // Sincronizar ponto selecionado de fora
-  useEffect(() => {
-    if (selectedPointId && points.length > 0) {
-      const found = points.find(p => p.id === selectedPointId);
-      if (found) {
-        setSelectedPoint(found);
-        setMapCenter(found.coords);
-        setMapZoom(15);
-        setFlyTrigger(prev => prev + 1);
-      }
-    }
-  }, [selectedPointId, points]);
-
   // Centralizar na Posição do Inspetor (GPS)
   const handleRecenterGps = () => {
     if (gpsLocation) {
@@ -346,46 +322,54 @@ export default function ModernGpsMap({
   };
 
   // Ponto de Origem para Cálculos de Rota: Posição do Inspetor ou Sede
-  const originCoords = gpsLocation || initialCenter;
+  const originLat = gpsLocation ? gpsLocation[0] : initialCenter[0];
+  const originLng = gpsLocation ? gpsLocation[1] : initialCenter[1];
+  const originCoords = useMemo<[number, number]>(() => [originLat, originLng], [originLat, originLng]);
+
+  const staticTrail = useMemo<[number, number][] | null>(() => {
+    if (recordedTrail && recordedTrail.length >= 2) return recordedTrail;
+    if (routeCoords && routeCoords.length > 2) return routeCoords;
+    return null;
+  }, [recordedTrail, routeCoords]);
+
+  const waypoints = useMemo<[number, number][]>(() => {
+    if (staticTrail) return [];
+    if (routeCoords && routeCoords.length === 2) return routeCoords;
+    if (selectedPoint) return [originCoords, selectedPoint.coords];
+    if (points.length > 0) return [originCoords, ...points.map(p => p.coords)];
+    return [];
+  }, [staticTrail, routeCoords, selectedPoint, originCoords, points]);
+
+  const waypointsKey = useMemo(
+    () => waypoints.map(pt => `${pt[0].toFixed(4)},${pt[1].toFixed(4)}`).join(';'),
+    [waypoints]
+  );
 
   // Cálculo Dinâmico de Rota Real por Ruas e Rodovias (OSRM)
   useEffect(() => {
-    // Se trilha real gravada por GPS do inspetor já foi enviada, não precisa recalcular rota planejada
-    if (recordedTrail && recordedTrail.length >= 2) {
-      setRoadGeometry(recordedTrail);
+    if (staticTrail || waypoints.length < 2) {
       return;
     }
 
-    // Se já foram fornecidas coordenadas detalhadas de percurso (> 2 pontos), usa diretamente
-    if (routeCoords && routeCoords.length > 2) {
-      setRoadGeometry(routeCoords);
-      return;
-    }
+    let isMounted = true;
+    fetchRoadRoute(waypoints).then(res => {
+      if (isMounted && res.coords.length > 0) {
+        setRoadResult({
+          key: waypointsKey,
+          coords: res.coords,
+          distanceKm: res.distanceKm,
+          durationMin: res.durationMin,
+        });
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [staticTrail, waypoints, waypointsKey]);
 
-    const waypoints: [number, number][] = routeCoords && routeCoords.length === 2
-      ? routeCoords
-      : selectedPoint
-      ? [originCoords, selectedPoint.coords]
-      : points.length > 0
-      ? [originCoords, ...points.map(p => p.coords)]
-      : [];
-
-    if (waypoints.length >= 2) {
-      let isMounted = true;
-      fetchRoadRoute(waypoints).then(res => {
-        if (isMounted && res.coords.length > 0) {
-          setRoadGeometry(res.coords);
-          setRoadDistanceKm(res.distanceKm);
-          setRoadDurationMin(res.durationMin);
-        }
-      });
-      return () => {
-        isMounted = false;
-      };
-    } else {
-      setRoadGeometry([]);
-    }
-  }, [points, selectedPoint, routeCoords, originCoords, recordedTrail]);
+  const activeRoadResult = !staticTrail && roadResult?.key === waypointsKey ? roadResult : null;
+  const roadDistanceKm = activeRoadResult ? activeRoadResult.distanceKm : null;
+  const roadDurationMin = activeRoadResult ? activeRoadResult.durationMin : null;
 
   // Cálculo da Distância até o Ponto Selecionado
   const selectedDistanceKm = roadDistanceKm ?? (selectedPoint
@@ -396,7 +380,7 @@ export default function ModernGpsMap({
     ? (roadDurationMin < 60 ? `${roadDurationMin} min` : `${Math.floor(roadDurationMin / 60)}h ${roadDurationMin % 60}m`)
     : selectedDistanceKm !== null ? estimateTravelTime(selectedDistanceKm) : null;
 
-  // Traçado a exibir no mapa: rota por ruas se disponível, senão fallback
+  // Traçado a exibir no mapa: trilha gravada/detalhada, rota por ruas se disponível, senão fallback
   const fallbackRoute: [number, number][] = routeCoords && routeCoords.length > 0
     ? routeCoords
     : selectedPoint
@@ -405,7 +389,11 @@ export default function ModernGpsMap({
     ? [originCoords, ...points.map(p => p.coords)]
     : [];
 
-  const displayRoute = roadGeometry.length > 0 ? roadGeometry : fallbackRoute;
+  const displayRoute = staticTrail
+    ? staticTrail
+    : activeRoadResult && activeRoadResult.coords.length > 0
+    ? activeRoadResult.coords
+    : fallbackRoute;
 
   return (
     <div 
@@ -432,7 +420,8 @@ export default function ModernGpsMap({
         <MapController 
           center={mapCenter} 
           zoom={mapZoom} 
-          flyTrigger={flyTrigger} 
+          flyTrigger={flyTrigger}
+          externalFocusCoords={propSelectedPoint?.coords ?? null}
         />
 
         {/* Linha da Rota Estilo Google Maps (Curvas e Vias Reais) */}
@@ -505,7 +494,7 @@ export default function ModernGpsMap({
               icon={createClientPinIcon(pt.status, isSelected)}
               eventHandlers={{
                 click: () => {
-                  setSelectedPoint(pt);
+                  setManualSelection({ propId: selectedPointId ?? null, point: pt });
                   onSelectPoint?.(pt);
                 }
               }}
@@ -669,7 +658,7 @@ export default function ModernGpsMap({
 
               <button
                 type="button"
-                onClick={() => setSelectedPoint(null)}
+                onClick={() => setManualSelection({ propId: selectedPointId ?? null, point: null })}
                 className="text-slate-400 hover:text-slate-600 p-1 text-xs"
               >
                 ✕

@@ -155,7 +155,11 @@ CREATE INDEX IF NOT EXISTS idx_expenses_unit ON public.expenses(unit);
 -- 8. TRIGGER AUTOMÁTICO PARA CRIAÇÃO DE PERFIL VIA AUTH
 -- ==============================================================================
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS trigger AS $$
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 BEGIN
   INSERT INTO public.profiles (
     id,
@@ -164,6 +168,7 @@ BEGIN
     role,
     status,
     company,
+    unit,
     must_change_password
   )
   VALUES (
@@ -173,15 +178,17 @@ BEGIN
     COALESCE(new.raw_user_meta_data->>'role', 'inspetor'),
     COALESCE(new.raw_user_meta_data->>'status', 'ativo'),
     new.raw_user_meta_data->>'company',
+    COALESCE(new.raw_user_meta_data->>'unit', 'SP'),
     COALESCE((new.raw_user_meta_data->>'must_change_password')::boolean, true)
   )
   ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
     role = EXCLUDED.role,
+    unit = COALESCE(EXCLUDED.unit, public.profiles.unit),
     updated_at = timezone('utc'::text, now());
   RETURN new;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 -- Registra a trigger na tabela auth.users
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
@@ -190,7 +197,7 @@ CREATE TRIGGER on_auth_user_created
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
 -- ==============================================================================
--- 9. HABILITAÇÃO DO ROW LEVEL SECURITY (RLS) E POLÍTICAS PERMISSIVAS
+-- 9. HABILITAÇÃO DO ROW LEVEL SECURITY (RLS) COM MÍNIMO PRIVILÉGIO POR PERFIL
 -- ==============================================================================
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.forms ENABLE ROW LEVEL SECURITY;
@@ -199,57 +206,254 @@ ALTER TABLE public.form_responses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 
--- Políticas para profiles (permite leitura/escrita para usuários autenticados e chave anon)
+-- Funções auxiliares seguras (SECURITY DEFINER) para evitar recursão em RLS
+CREATE OR REPLACE FUNCTION public.app_user_role()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid()),
+    auth.jwt() -> 'user_metadata' ->> 'role',
+    'inspetor'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.app_user_company()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (SELECT p.company FROM public.profiles p WHERE p.id = auth.uid()),
+    auth.jwt() -> 'user_metadata' ->> 'company'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.app_is_manager()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT auth.role() = 'authenticated' AND (
+    lower(coalesce(auth.jwt() ->> 'email', '')) = 'matheus.stanley12@gmail.com'
+    OR public.app_user_role() IN ('gestor', 'financeiro')
+  );
+$$;
+
+-- Limpa políticas antigas permissivas
 DROP POLICY IF EXISTS "Permitir acesso total a profiles" ON public.profiles;
-CREATE POLICY "Permitir acesso total a profiles" ON public.profiles FOR ALL USING (true) WITH CHECK (true);
-
--- Políticas para forms
 DROP POLICY IF EXISTS "Permitir acesso total a forms" ON public.forms;
-CREATE POLICY "Permitir acesso total a forms" ON public.forms FOR ALL USING (true) WITH CHECK (true);
-
--- Políticas para service_orders
 DROP POLICY IF EXISTS "Permitir acesso total a service_orders" ON public.service_orders;
-CREATE POLICY "Permitir acesso total a service_orders" ON public.service_orders FOR ALL USING (true) WITH CHECK (true);
-
--- Políticas para form_responses
 DROP POLICY IF EXISTS "Permitir acesso total a form_responses" ON public.form_responses;
-CREATE POLICY "Permitir acesso total a form_responses" ON public.form_responses FOR ALL USING (true) WITH CHECK (true);
-
--- Políticas para clients
 DROP POLICY IF EXISTS "Permitir acesso total a clients" ON public.clients;
-CREATE POLICY "Permitir acesso total a clients" ON public.clients FOR ALL USING (true) WITH CHECK (true);
-
--- Políticas para expenses
 DROP POLICY IF EXISTS "Permitir acesso total a expenses" ON public.expenses;
-CREATE POLICY "Permitir acesso total a expenses" ON public.expenses FOR ALL USING (true) WITH CHECK (true);
+
+-- Políticas para profiles (somente autenticado; usuário lê/atualiza apenas o próprio perfil sem alterar role/status)
+DROP POLICY IF EXISTS "profiles_select_own_or_manager" ON public.profiles;
+CREATE POLICY "profiles_select_own_or_manager"
+  ON public.profiles FOR SELECT
+  USING (auth.role() = 'authenticated' AND (id = auth.uid() OR public.app_is_manager()));
+
+DROP POLICY IF EXISTS "profiles_insert_manager" ON public.profiles;
+CREATE POLICY "profiles_insert_manager"
+  ON public.profiles FOR INSERT
+  WITH CHECK (public.app_is_manager());
+
+DROP POLICY IF EXISTS "profiles_update_own_or_manager" ON public.profiles;
+CREATE POLICY "profiles_update_own_or_manager"
+  ON public.profiles FOR UPDATE
+  USING (auth.role() = 'authenticated' AND (id = auth.uid() OR public.app_is_manager()))
+  WITH CHECK (
+    public.app_is_manager()
+    OR (
+      id = auth.uid()
+      AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
+      AND status = (SELECT p.status FROM public.profiles p WHERE p.id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "profiles_delete_manager" ON public.profiles;
+CREATE POLICY "profiles_delete_manager"
+  ON public.profiles FOR DELETE
+  USING (public.app_is_manager());
+
+-- Políticas para forms (todos autenticados leem; apenas gestores criam/editam/excluem)
+DROP POLICY IF EXISTS "forms_select_authenticated" ON public.forms;
+CREATE POLICY "forms_select_authenticated"
+  ON public.forms FOR SELECT
+  USING (auth.role() = 'authenticated');
+
+DROP POLICY IF EXISTS "forms_write_manager" ON public.forms;
+CREATE POLICY "forms_write_manager"
+  ON public.forms FOR ALL
+  USING (public.app_is_manager())
+  WITH CHECK (public.app_is_manager());
+
+-- Políticas para clients (gestores e inspetores leem todos; cliente lê apenas a própria empresa)
+DROP POLICY IF EXISTS "clients_select_scoped" ON public.clients;
+CREATE POLICY "clients_select_scoped"
+  ON public.clients FOR SELECT
+  USING (
+    auth.role() = 'authenticated' AND (
+      public.app_is_manager()
+      OR public.app_user_role() = 'inspetor'
+      OR (
+        public.app_user_role() = 'cliente'
+        AND lower(coalesce(company_name, '')) = lower(coalesce(public.app_user_company(), ''))
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "clients_write_manager" ON public.clients;
+CREATE POLICY "clients_write_manager"
+  ON public.clients FOR ALL
+  USING (public.app_is_manager())
+  WITH CHECK (public.app_is_manager());
+
+-- Políticas para service_orders (cliente vê somente O.S. da própria empresa; inspetores atualizam atendimento)
+DROP POLICY IF EXISTS "orders_select_scoped" ON public.service_orders;
+CREATE POLICY "orders_select_scoped"
+  ON public.service_orders FOR SELECT
+  USING (
+    auth.role() = 'authenticated' AND (
+      public.app_is_manager()
+      OR public.app_user_role() = 'inspetor'
+      OR (
+        public.app_user_role() = 'cliente'
+        AND lower(coalesce(client, '')) = lower(coalesce(public.app_user_company(), ''))
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "orders_insert_staff" ON public.service_orders;
+CREATE POLICY "orders_insert_staff"
+  ON public.service_orders FOR INSERT
+  WITH CHECK (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "orders_update_staff" ON public.service_orders;
+CREATE POLICY "orders_update_staff"
+  ON public.service_orders FOR UPDATE
+  USING (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  )
+  WITH CHECK (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "orders_delete_manager" ON public.service_orders;
+CREATE POLICY "orders_delete_manager"
+  ON public.service_orders FOR DELETE
+  USING (public.app_is_manager());
+
+-- Políticas para form_responses (cliente vê apenas laudos vinculados às próprias O.S.)
+DROP POLICY IF EXISTS "responses_select_scoped" ON public.form_responses;
+CREATE POLICY "responses_select_scoped"
+  ON public.form_responses FOR SELECT
+  USING (
+    auth.role() = 'authenticated' AND (
+      public.app_is_manager()
+      OR public.app_user_role() = 'inspetor'
+      OR (
+        public.app_user_role() = 'cliente'
+        AND EXISTS (
+          SELECT 1
+          FROM public.service_orders so
+          WHERE so.response_id = id
+            AND lower(coalesce(so.client, '')) = lower(coalesce(public.app_user_company(), ''))
+        )
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "responses_write_staff" ON public.form_responses;
+CREATE POLICY "responses_write_staff"
+  ON public.form_responses FOR INSERT
+  WITH CHECK (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "responses_update_staff" ON public.form_responses;
+CREATE POLICY "responses_update_staff"
+  ON public.form_responses FOR UPDATE
+  USING (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  )
+  WITH CHECK (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "responses_delete_manager" ON public.form_responses;
+CREATE POLICY "responses_delete_manager"
+  ON public.form_responses FOR DELETE
+  USING (public.app_is_manager());
+
+-- Políticas para expenses (somente gestores/financeiro e inspetores)
+DROP POLICY IF EXISTS "expenses_staff_rw" ON public.expenses;
+CREATE POLICY "expenses_staff_rw"
+  ON public.expenses FOR SELECT
+  USING (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "expenses_insert_staff" ON public.expenses;
+CREATE POLICY "expenses_insert_staff"
+  ON public.expenses FOR INSERT
+  WITH CHECK (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "expenses_update_staff" ON public.expenses;
+CREATE POLICY "expenses_update_staff"
+  ON public.expenses FOR UPDATE
+  USING (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  )
+  WITH CHECK (
+    public.app_is_manager() OR (auth.role() = 'authenticated' AND public.app_user_role() = 'inspetor')
+  );
+
+DROP POLICY IF EXISTS "expenses_delete_manager" ON public.expenses;
+CREATE POLICY "expenses_delete_manager"
+  ON public.expenses FOR DELETE
+  USING (public.app_is_manager());
 
 -- ==============================================================================
 -- 10. BUCKET DE ARMAZENAMENTO PARA FOTOS, ASSINATURAS E DOCUMENTOS
 -- ==============================================================================
 INSERT INTO storage.buckets (id, name, public)
-VALUES ('da-inspecoes', 'da-inspecoes', true)
-ON CONFLICT (id) DO UPDATE SET public = true;
+VALUES ('da-inspecoes', 'da-inspecoes', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
 
--- Políticas do Bucket de Armazenamento
+-- Políticas do Bucket de Armazenamento (somente usuários autenticados; exclusão apenas gestor)
 DROP POLICY IF EXISTS "Acesso público ao bucket da-inspecoes" ON storage.objects;
-CREATE POLICY "Acesso público ao bucket da-inspecoes"
+DROP POLICY IF EXISTS "Leitura autenticada ao bucket da-inspecoes" ON storage.objects;
+CREATE POLICY "Leitura autenticada ao bucket da-inspecoes"
   ON storage.objects FOR SELECT
-  USING (bucket_id = 'da-inspecoes');
+  USING (bucket_id = 'da-inspecoes' AND auth.role() = 'authenticated');
 
 DROP POLICY IF EXISTS "Upload livre no bucket da-inspecoes" ON storage.objects;
 CREATE POLICY "Upload livre no bucket da-inspecoes"
   ON storage.objects FOR INSERT
-  WITH CHECK (bucket_id = 'da-inspecoes');
+  WITH CHECK (bucket_id = 'da-inspecoes' AND auth.role() = 'authenticated');
 
 DROP POLICY IF EXISTS "Update livre no bucket da-inspecoes" ON storage.objects;
 CREATE POLICY "Update livre no bucket da-inspecoes"
   ON storage.objects FOR UPDATE
-  USING (bucket_id = 'da-inspecoes');
+  USING (bucket_id = 'da-inspecoes' AND auth.role() = 'authenticated');
 
 DROP POLICY IF EXISTS "Delete livre no bucket da-inspecoes" ON storage.objects;
 CREATE POLICY "Delete livre no bucket da-inspecoes"
   ON storage.objects FOR DELETE
-  USING (bucket_id = 'da-inspecoes');
+  USING (bucket_id = 'da-inspecoes' AND public.app_is_manager());
 
 -- ==============================================================================
 -- 11. INSERÇÃO DOS FORMULÁRIOS INICIAIS DA OPERAÇÃO

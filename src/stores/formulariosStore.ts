@@ -1,5 +1,6 @@
 import { supabase } from '../supabaseClient';
 import { idbGet, idbSet } from '../utils/idbStorage';
+import { hashUserPassword } from '../utils/passwordHash';
 
 // ============================================================
 // Multi-Unidades Operacionais: SP (São Paulo) & MG (Minas Gerais)
@@ -1219,6 +1220,7 @@ export interface SystemUser {
   name: string;
   email: string;
   password: string;
+  passwordHash?: string;
   role: 'gestor' | 'financeiro' | 'inspetor' | 'cliente';
   status: 'ativo' | 'inativo';
   company?: string;
@@ -1229,14 +1231,13 @@ export interface SystemUser {
 }
 
 export const MASTER_DEV_EMAIL = 'matheus.stanley12@gmail.com';
-export const MASTER_DEV_PASSWORD = '35215415';
 
 export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
   {
     id: 'usr_1',
     name: 'Matheus Stanley',
     email: MASTER_DEV_EMAIL,
-    password: MASTER_DEV_PASSWORD,
+    password: '',
     role: 'gestor',
     unit: 'TODAS',
     status: 'ativo',
@@ -1506,12 +1507,18 @@ export function mergeSystemUsersList(existing: SystemUser[] = [], incoming: Syst
     if (!prev) {
       map.set(key, {
         ...u,
-        password: u.password || DEFAULT_INITIAL_PASSWORD,
+        password: '',
+        passwordHash: u.passwordHash || (u.password && !u.mustChangePassword ? hashUserPassword(key, u.password) : undefined),
       });
     } else if (getUserRank(u) >= getUserRank(prev)) {
       map.set(key, {
         ...u,
-        password: u.password || prev.password || DEFAULT_INITIAL_PASSWORD,
+        password: '',
+        passwordHash:
+          u.mustChangePassword
+            ? undefined
+            : u.passwordHash ||
+              (u.password ? hashUserPassword(key, u.password) : prev.passwordHash),
       });
     }
   }
@@ -1522,7 +1529,8 @@ export function mergeSystemUsersList(existing: SystemUser[] = [], incoming: Syst
       ...prev,
       name: 'Matheus Stanley',
       email: MASTER_DEV_EMAIL,
-      password: MASTER_DEV_PASSWORD,
+      password: '',
+      passwordHash: undefined,
       role: 'gestor',
       unit: 'TODAS',
       status: 'ativo',
@@ -1532,6 +1540,21 @@ export function mergeSystemUsersList(existing: SystemUser[] = [], incoming: Syst
   }
 
   return Array.from(map.values());
+}
+
+function sanitizeUsersForStorage(users: SystemUser[]): SystemUser[] {
+  return users.map(u => {
+    const email = (u.email || '').trim().toLowerCase();
+    if (email === MASTER_DEV_EMAIL) {
+      return { ...u, password: '', passwordHash: undefined };
+    }
+    if (u.mustChangePassword) {
+      return { ...u, password: '', passwordHash: undefined };
+    }
+    const passwordHash =
+      u.passwordHash || (u.password ? hashUserPassword(email, u.password) : undefined);
+    return { ...u, password: '', passwordHash };
+  });
 }
 
 export function getAllRawSystemUsers(): SystemUser[] {
@@ -1548,7 +1571,7 @@ export function getAllRawSystemUsers(): SystemUser[] {
         return merged;
       }
     }
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(DEFAULT_SYSTEM_USERS));
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(sanitizeUsersForStorage(DEFAULT_SYSTEM_USERS)));
   } catch {
     // ignore
   }
@@ -1589,17 +1612,18 @@ export function saveSystemUsers(users: SystemUser[], replaceOnServer = true, del
     });
   }
   const finalUsers = Array.from(map.values());
+  const storageSafeUsers = sanitizeUsersForStorage(finalUsers);
   memoryUsers = finalUsers;
   try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(finalUsers));
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(storageSafeUsers));
   } catch {
     // ignore
   }
   window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
-  pushSyncToServer({ users: finalUsers, replaceUsers: replaceOnServer, deletedUserIds });
+  pushSyncToServer({ users: storageSafeUsers, replaceUsers: replaceOnServer, deletedUserIds });
 }
 
-export function findSystemUserByEmail(emailOrUsername: string): SystemUser | undefined {
+export function findSystemUserByEmail(emailOrUsername: string, allowPartial = false): SystemUser | undefined {
   const clean = emailOrUsername.trim().toLowerCase();
   if (!clean) return undefined;
   if (clean === MASTER_DEV_EMAIL || clean === 'matheus.stanley12' || clean === 'matheus') {
@@ -1607,7 +1631,7 @@ export function findSystemUserByEmail(emailOrUsername: string): SystemUser | und
       id: 'usr_1',
       name: 'Matheus Stanley',
       email: MASTER_DEV_EMAIL,
-      password: MASTER_DEV_PASSWORD,
+      password: '',
       role: 'gestor',
       unit: 'TODAS',
       status: 'ativo',
@@ -1624,13 +1648,13 @@ export function findSystemUserByEmail(emailOrUsername: string): SystemUser | und
   });
   if (exact) return exact;
 
-  // 2. Busca por nome completo ou parcial (ex: "Bruno", "Bruno Ribeiro")
+  // 2. Busca por nome completo (ou parcial apenas quando explicitamente permitido)
   return allUsers.find(u => {
     const uName = (u.name || '').trim().toLowerCase();
     const uEmail = (u.email || '').trim().toLowerCase();
     return (
       uName === clean ||
-      (clean.length >= 3 && (uName.startsWith(clean) || uEmail.startsWith(clean)))
+      (allowPartial && clean.length >= 3 && (uName.startsWith(clean) || uEmail.startsWith(clean)))
     );
   });
 }
@@ -1648,13 +1672,16 @@ export function updateUserPassword(email: string, newPassword: string): SystemUs
   });
   let nextUsers: SystemUser[];
 
+  const passwordHash = hashUserPassword(clean, newPassword);
+
   if (exists) {
     nextUsers = current.map(u => {
       const uEmail = u.email.trim().toLowerCase();
       if (uEmail === clean || uEmail.split('@')[0] === clean) {
         updatedUser = {
           ...u,
-          password: newPassword,
+          password: '',
+          passwordHash,
           mustChangePassword: false,
           passwordChangedAt: nowIso,
           updatedAt: nowTs,
@@ -1674,7 +1701,8 @@ export function updateUserPassword(email: string, newPassword: string): SystemUs
       id: 'usr_' + nowTs,
       name: localName,
       email: email.trim(),
-      password: newPassword,
+      password: '',
+      passwordHash,
       role: inferredRole,
       unit: 'SP',
       status: 'ativo',
@@ -1685,14 +1713,15 @@ export function updateUserPassword(email: string, newPassword: string): SystemUs
     nextUsers = [...current, updatedUser];
   }
 
+  const storageSafeUsers = sanitizeUsersForStorage(nextUsers);
   memoryUsers = nextUsers;
   try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(nextUsers));
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(storageSafeUsers));
   } catch {
     // ignore
   }
   window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
-  pushSyncToServer({ users: nextUsers, replaceUsers: true });
+  pushSyncToServer({ users: storageSafeUsers, replaceUsers: true });
   return updatedUser;
 }
 
@@ -1704,7 +1733,8 @@ export function resetUserPasswordToDefault(userId: string): SystemUser | null {
     if (String(u.id) === String(userId)) {
       resetTarget = {
         ...u,
-        password: DEFAULT_INITIAL_PASSWORD,
+        password: '',
+        passwordHash: undefined,
         mustChangePassword: true,
         passwordChangedAt: undefined,
         updatedAt: nowTs,
@@ -1713,14 +1743,15 @@ export function resetUserPasswordToDefault(userId: string): SystemUser | null {
     }
     return u;
   });
+  const storageSafeUsers = sanitizeUsersForStorage(nextUsers);
   memoryUsers = nextUsers;
   try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(nextUsers));
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(storageSafeUsers));
   } catch {
     // ignore
   }
   window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
-  pushSyncToServer({ users: nextUsers, replaceUsers: true });
+  pushSyncToServer({ users: storageSafeUsers, replaceUsers: true });
   return resetTarget;
 }
 
@@ -1902,7 +1933,7 @@ async function syncToSupabase(payload: {
           )
       );
     }
-  } catch (err) {
+  } catch {
     // Silencia erros caso as tabelas do Supabase ainda não tenham sido criadas ou esteja offline
   }
 }
@@ -2027,7 +2058,7 @@ async function syncFromSupabase(): Promise<boolean> {
           id: p.id,
           name: p.name,
           email: p.email,
-          password: p.must_change_password ? DEFAULT_INITIAL_PASSWORD : '',
+          password: '',
           role: p.role || 'inspetor',
           status: p.status || 'ativo',
           company: p.company || undefined,
@@ -2066,8 +2097,12 @@ export async function pushSyncToServer(payload: {
   replaceUsers?: boolean;
   deletedUserIds?: string[];
 }): Promise<boolean> {
+  const safePayload = payload.users
+    ? { ...payload, users: sanitizeUsersForStorage(payload.users) }
+    : payload;
+
   // 1. Tenta sincronizar com Supabase Cloud imediatamente
-  syncToSupabase(payload).catch(() => {});
+  syncToSupabase(safePayload).catch(() => {});
 
   // 2. Tenta endpoints de rede local / LAN
   const endpoints = getCandidateSyncEndpoints();
@@ -2078,7 +2113,7 @@ export async function pushSyncToServer(payload: {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(safePayload),
         signal: controller.signal,
       });
       clearTimeout(timer);

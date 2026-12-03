@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addSystemPDFHeader } from './utils/pdfHeader';
+import { downloadCsv } from './utils/csv';
 import toast from 'react-hot-toast';
 import { 
   getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT, type ServiceOrder,
@@ -86,30 +87,24 @@ export default function ServiceOrdersView() {
   };
 
   const filteredOrders = orders.filter(order => {
-    const matchesSearch = 
-      order.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.inspector.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.client.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.type.toLowerCase().includes(searchTerm.toLowerCase());
+    const q = searchTerm.toLowerCase();
+    const matchesSearch =
+      !q ||
+      (order.code || '').toLowerCase().includes(q) ||
+      (order.inspector || '').toLowerCase().includes(q) ||
+      (order.client || '').toLowerCase().includes(q) ||
+      (order.type || '').toLowerCase().includes(q);
     const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
   const handleExportCSV = () => {
     const timestamp = format(new Date(), 'yyyyMMdd_HHmmss');
-    const headers = "ID;Codigo;Data;Inspetor;Cliente;Tipo;Status\n";
-    const rows = filteredOrders.map(o => 
-      `${o.id};${o.code};${o.date};${o.inspector};${o.client};${o.type};${o.status}`
-    ).join("\n");
-    const csvContent = "\uFEFF" + headers + rows;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `Ordens_de_Servico_${timestamp}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(
+      `Ordens_de_Servico_${timestamp}.csv`,
+      ['ID', 'Codigo', 'Data', 'Inspetor', 'Cliente', 'Tipo', 'Status'],
+      filteredOrders.map(o => [o.id, o.code, o.date, o.inspector, o.client, o.type, o.status])
+    );
     toast.success('Ordens exportadas em CSV com sucesso!');
   };
 

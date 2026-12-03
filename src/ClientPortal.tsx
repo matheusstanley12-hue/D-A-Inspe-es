@@ -76,21 +76,29 @@ export default function ClientPortal({
   const registeredUser = userEmail ? findSystemUserByEmail(userEmail) : null;
   const activeClientName = initialClientName || registeredUser?.company || registeredUser?.name || 'Portal do Cliente';
 
-  // Filtrar ordens e respostas pertinentes a este cliente
-  const clientOrders = orders.filter(o => 
-    !activeClientName || activeClientName === 'Portal do Cliente' ||
-    o.client.toLowerCase().includes(activeClientName.toLowerCase()) ||
-    activeClientName.toLowerCase().includes(o.client.toLowerCase())
-  );
-  const displayOrders = clientOrders.length > 0 ? clientOrders : orders;
+  const isGenericClientView =
+    !activeClientName ||
+    activeClientName === 'Portal do Cliente' ||
+    activeClientName === 'Área do Cliente';
 
-  const clientResponses = responses.filter(r => {
-    const clientInResp = r.answers?.os_cliente || r.answers?.empresa || r.answers?.cliente || '';
-    if (!activeClientName || activeClientName === 'Portal do Cliente') return true;
-    return clientInResp.toLowerCase().includes(activeClientName.toLowerCase()) ||
-           activeClientName.toLowerCase().includes(clientInResp.toLowerCase());
-  });
-  const displayResponses = clientResponses.length > 0 ? clientResponses : responses;
+  // Filtrar ordens e respostas estritamente pertinentes a este cliente (sem vazar dados de outros clientes)
+  const displayOrders = isGenericClientView
+    ? orders
+    : orders.filter(o => {
+        const oClient = (o.client || '').trim().toLowerCase();
+        const target = activeClientName.trim().toLowerCase();
+        if (!oClient) return false;
+        return oClient.includes(target) || target.includes(oClient);
+      });
+
+  const displayResponses = isGenericClientView
+    ? responses
+    : responses.filter(r => {
+        const clientInResp = String(r.answers?.os_cliente || r.answers?.empresa || r.answers?.cliente || '').trim().toLowerCase();
+        const target = activeClientName.trim().toLowerCase();
+        if (!clientInResp) return false;
+        return clientInResp.includes(target) || target.includes(clientInResp);
+      });
 
   const dynamicSuppliers = Array.from(new Set(displayOrders.map(o => o.client))).filter(Boolean);
   const FORNECEDORES_LIST = dynamicSuppliers.length > 0 ? dynamicSuppliers : [activeClientName];
@@ -583,9 +591,10 @@ export default function ClientPortal({
                 <tbody>
                   {reportsList.length > 0 ? (
                     reportsList.map((rel, idx) => {
-                      const statusColor = rel.status.toLowerCase().includes('aprovado') || rel.status.toLowerCase().includes('conforme')
+                      const statusLower = (rel.status || '').toLowerCase();
+                      const statusColor = statusLower.includes('aprovado') || statusLower.includes('conforme')
                         ? 'bg-emerald-100 text-emerald-700'
-                        : rel.status.toLowerCase().includes('ressalva')
+                        : statusLower.includes('ressalva')
                         ? 'bg-amber-100 text-amber-700'
                         : 'bg-red-100 text-red-700';
                       return (

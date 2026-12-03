@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Folder, FileText, ChevronLeft, Search, Calendar, Download, Eye, Camera, CheckCircle, User, X } from 'react-feather';
 import { format } from 'date-fns';
+import { formatSafeDate } from './utils/formatDate';
 import toast from 'react-hot-toast';
 import {
   getFormResponses,
@@ -104,12 +105,13 @@ export default function ReportsView() {
       const q = searchTerm.trim().toLowerCase();
       const matchesSearch =
         !q ||
-        r.formName.toLowerCase().includes(q) ||
-        r.inspectorName.toLowerCase().includes(q) ||
-        r.id.toLowerCase().includes(q) ||
-        Object.values(r.answers || {}).some(v => String(v).toLowerCase().includes(q));
+        (r.formName || '').toLowerCase().includes(q) ||
+        (r.inspectorName || '').toLowerCase().includes(q) ||
+        (r.id || '').toLowerCase().includes(q) ||
+        Object.values(r.answers || {}).some(v => String(v ?? '').toLowerCase().includes(q));
+      const parsedDate = new Date(r.submittedAt);
       const matchesDate =
-        !dateFilter || format(new Date(r.submittedAt), 'yyyy-MM-dd') === dateFilter;
+        !dateFilter || (!isNaN(parsedDate.getTime()) && format(parsedDate, 'yyyy-MM-dd') === dateFilter);
       return matchesSearch && matchesDate;
     });
 
@@ -282,7 +284,7 @@ export default function ReportsView() {
                         {docCode}
                       </td>
                       <td className="py-4 px-5 text-sm font-semibold text-gray-600 whitespace-nowrap">
-                        {format(new Date(resp.submittedAt), 'dd/MM/yyyy HH:mm')}
+                        {formatSafeDate(resp.submittedAt, 'dd/MM/yyyy HH:mm')}
                       </td>
                       <td className="py-4 px-5">
                         <div className="flex items-center gap-2">
@@ -339,7 +341,7 @@ export default function ReportsView() {
                 </span>
                 <h3 className="text-lg font-extrabold leading-tight mt-0.5">{viewingResponse.formName}</h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Inspetor: <strong>{viewingResponse.inspectorName}</strong> • {format(new Date(viewingResponse.submittedAt), 'dd/MM/yyyy HH:mm')}
+                  Inspetor: <strong>{viewingResponse.inspectorName}</strong> • {formatSafeDate(viewingResponse.submittedAt, 'dd/MM/yyyy HH:mm')}
                 </p>
               </div>
               <button

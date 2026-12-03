@@ -5,14 +5,15 @@ import {
   Paperclip, Video, X, Check, Upload, Download, Eye, EyeOff, Home, Truck, RefreshCw, HelpCircle, Edit3, Wifi, Key
 } from 'react-feather';
 import { supabase } from './supabaseClient';
-import ModernGpsMap, { 
-  type MapPoint, 
-  resolveOrderCoordinates, 
-  openGoogleMapsTurnByTurn, 
-  openWazeTurnByTurn 
-} from './components/ModernGpsMap';
-import { calculateHaversineKm } from './utils/roadRouting';
+import ModernGpsMap, { type MapPoint } from './components/ModernGpsMap';
+import {
+  calculateHaversineKm,
+  resolveOrderCoordinates,
+  openGoogleMapsTurnByTurn,
+  openWazeTurnByTurn
+} from './utils/roadRouting';
 import { format } from 'date-fns';
+import { formatSafeDate } from './utils/formatDate';
 import { generateCorporateFormResponsePDF } from './utils/pdfHeader';
 import toast from 'react-hot-toast';
 import logoUrl from './assets/logo.jpg';
@@ -38,6 +39,10 @@ let inspectorIdCounter = 0;
 function createInspectorId(prefix: string): string {
   inspectorIdCounter += 1;
   return `${prefix}_${inspectorIdCounter}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function generateFallbackOsCode(): string {
+  return `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
 }
 
 function formatUserName(email?: string): string {
@@ -105,7 +110,9 @@ function SignaturePadBox({
   const isDrawingRef = useRef(false);
   const lastPosRef = useRef<{ x: number; y: number } | null>(null);
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   // Sincroniza imagem quando limpa ou quando carrega rubrica
   useEffect(() => {
@@ -671,7 +678,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
     if (order) {
       setActiveFormId(order.id);
       const matchedClient = clientsList.find(
-        c => c.companyName.trim().toLowerCase() === order.client.trim().toLowerCase()
+        c => (c.companyName || '').trim().toLowerCase() === (order.client || '').trim().toLowerCase()
       );
       if (matchedClient) {
         setOsClientKey(matchedClient.id);
@@ -776,7 +783,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
       { id: 'os_fotos', type: 'photo' as const, label: 'Registro Fotográfico da O.S.', required: false, options: [] },
     ];
 
-    const finalCode = osOrderNumber.trim() || `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    const finalCode = osOrderNumber.trim() || generateFallbackOsCode();
     const responseId = createInspectorId('resp_os');
 
     const existingOrder = activeFormId && activeFormId !== 'new_os'
@@ -991,6 +998,17 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
           img.src = reader.result as string;
         };
         reader.readAsDataURL(file);
+      } else if (file.size <= 2 * 1024 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) return;
+          setFormAttachments(prev => ({
+            ...prev,
+            [fieldId]: [...(prev[fieldId] || []), { type, name: file.name, url: dataUrl }]
+          }));
+        };
+        reader.readAsDataURL(file);
       } else {
         const url = URL.createObjectURL(file);
         setFormAttachments(prev => ({
@@ -1105,6 +1123,10 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
   const handleRemoveAttachment = (fieldId: string, index: number) => {
     setFormAttachments(prev => {
       const current = prev[fieldId] || [];
+      const removed = current[index];
+      if (removed?.url?.startsWith('blob:')) {
+        URL.revokeObjectURL(removed.url);
+      }
       const updated = current.filter((_, i) => i !== index);
       return { ...prev, [fieldId]: updated };
     });
@@ -2235,7 +2257,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                             </span>
                             <h3 className="text-sm font-extrabold text-gray-900 leading-snug">{resp.formName}</h3>
                             <p className="text-[11px] text-gray-500 mt-0.5">
-                              Preenchido em {format(new Date(resp.submittedAt), 'dd/MM/yyyy às HH:mm')} • {resp.inspectorName}
+                              Preenchido em {formatSafeDate(resp.submittedAt, "dd/MM/yyyy 'às' HH:mm")} • {resp.inspectorName}
                             </p>
                           </div>
                           <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 flex items-center">
@@ -2285,7 +2307,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                     <div className="p-4 overflow-y-auto space-y-3 flex-1">
                       <div className="text-xs text-gray-500 bg-gray-50 p-3 rounded-xl border border-gray-100 flex justify-between">
                         <span><strong>Inspetor:</strong> {viewingResponse.inspectorName}</span>
-                        <span><strong>Data:</strong> {format(new Date(viewingResponse.submittedAt), 'dd/MM/yyyy HH:mm')}</span>
+                        <span><strong>Data:</strong> {formatSafeDate(viewingResponse.submittedAt, 'dd/MM/yyyy HH:mm')}</span>
                       </div>
 
                       {(() => {
@@ -2534,7 +2556,10 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                                 {catTitle}
                               </span>
                               <span className="text-[10px] text-gray-400">
-                                {format(new Date(g.createdAt), 'dd/MM HH:mm')}
+                                {(() => {
+                                  const d = new Date(g.createdAt);
+                                  return isNaN(d.getTime()) ? '--/-- --:--' : format(d, 'dd/MM HH:mm');
+                                })()}
                               </span>
                             </div>
                             <p className="text-xs font-bold text-gray-800 truncate mt-0.5">{g.description}</p>

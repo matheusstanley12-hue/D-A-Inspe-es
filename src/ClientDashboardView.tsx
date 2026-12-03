@@ -56,20 +56,27 @@ export default function ClientDashboardView({
 
   // Filtrar ordens e laudos
   const relevantOrders = filterTarget && filterTarget !== 'Portal do Cliente'
-    ? orders.filter(o => o.client.toLowerCase().includes(filterTarget.toLowerCase()) || filterTarget.toLowerCase().includes(o.client.toLowerCase()))
+    ? orders.filter(o => {
+        const client = (o.client || '').trim().toLowerCase();
+        const target = filterTarget.trim().toLowerCase();
+        if (!client) return false;
+        return client.includes(target) || target.includes(client);
+      })
     : orders;
 
   const relevantResponses = filterTarget && filterTarget !== 'Portal do Cliente'
     ? responses.filter(r => {
-        const c = r.answers?.os_cliente || r.answers?.empresa || '';
-        return c.toLowerCase().includes(filterTarget.toLowerCase()) || filterTarget.toLowerCase().includes(c.toLowerCase());
+        const c = String(r.answers?.os_cliente || r.answers?.empresa || '').trim().toLowerCase();
+        const target = filterTarget.trim().toLowerCase();
+        if (!c) return false;
+        return c.includes(target) || target.includes(c);
       })
     : responses;
 
   // Cálculo de KPIs reais
   const todayStr = new Date().toISOString().split('T')[0];
   const osDia = relevantOrders.filter(o => o.date === todayStr && o.status === 'Concluída').length +
-                relevantResponses.filter(r => r.submittedAt.startsWith(todayStr)).length;
+                relevantResponses.filter(r => (r.submittedAt || '').startsWith(todayStr)).length;
 
   const osMes = relevantOrders.filter(o => o.status === 'Concluída').length + relevantResponses.length;
 
@@ -91,7 +98,7 @@ export default function ClientDashboardView({
     'Agendadas': relevantOrders.filter(o => o.status === 'Agendada').length,
   };
   const STATUS_DATA = Object.entries(statusCounts)
-    .filter(([_, qtd]) => qtd > 0)
+    .filter(([, qtd]) => qtd > 0)
     .map(([name, qtd]) => ({ name, qtd }));
 
   // Inspetores que atenderam

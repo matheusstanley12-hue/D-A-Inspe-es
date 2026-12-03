@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import ModernGpsMap, { resolveOrderCoordinates } from './components/ModernGpsMap';
+import ModernGpsMap from './components/ModernGpsMap';
+import { resolveOrderCoordinates } from './utils/roadRouting';
 import { ChevronRight, ChevronDown, ChevronLeft, Map, CheckCircle, Clock, Maximize2, X, DollarSign } from 'react-feather';
 import toast from 'react-hot-toast';
 import { 
@@ -46,14 +47,15 @@ function buildInspectorsList(): Inspector[] {
   const orders = getServiceOrders();
 
   return users.map((u, idx) => {
-    const userExpenses = expenses.filter(
-      e => e.inspectorName.toLowerCase().includes(u.name.toLowerCase()) ||
-           u.name.toLowerCase().includes(e.inspectorName.toLowerCase())
-    );
-    const userOrders = orders.filter(
-      o => o.inspector.toLowerCase().includes(u.name.toLowerCase()) ||
-           u.name.toLowerCase().includes(o.inspector.toLowerCase())
-    );
+    const uName = (u.name || '').trim().toLowerCase();
+    const userExpenses = expenses.filter(e => {
+      const eName = (e.inspectorName || '').trim().toLowerCase();
+      return !!uName && !!eName && (eName.includes(uName) || uName.includes(eName));
+    });
+    const userOrders = orders.filter(o => {
+      const oName = (o.inspector || '').trim().toLowerCase();
+      return !!uName && !!oName && (oName.includes(uName) || uName.includes(oName));
+    });
     const activeOrder = userOrders.find(o => o.status === 'Em Andamento' || o.status === 'Agendada');
 
     const trips: Trip[] = userOrders.map((o, oIdx) => {

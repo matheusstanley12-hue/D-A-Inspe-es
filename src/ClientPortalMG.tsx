@@ -96,11 +96,10 @@ export default function ClientPortalMG({
   }, []);
 
   const registeredUser = userEmail ? findSystemUserByEmail(userEmail) : null;
-  // Nome e Empresa do Usuário do Cliente: O usuário acessando é Matheus Stanley
   const userName =
-    (registeredUser?.email === MASTER_DEV_EMAIL || registeredUser?.name?.includes('Matheus') || !registeredUser || registeredUser?.name?.includes('Carlos'))
+    registeredUser?.email === MASTER_DEV_EMAIL
       ? 'Matheus Stanley'
-      : (registeredUser.name || 'Matheus Stanley');
+      : (registeredUser?.name || 'Cliente');
   const activeClientName = initialClientName || registeredUser?.company || 'Vale S.A.';
 
   // Normalização para correspondência de nome da empresa
@@ -113,30 +112,28 @@ export default function ClientPortalMG({
       .trim();
   };
 
-  // Filtro de Ordens por Cliente (quando o gestor agenda com o nome da empresa, aparece automaticamente)
-  const clientOrders = useMemo(() => {
+  // Filtro estrito de Ordens por Cliente (sem fallback que vaze dados de outras empresas)
+  const displayOrders = useMemo(() => {
     if (!activeClientName || activeClientName === 'Área do Cliente') return orders;
     const cleanClient = normalizeText(activeClientName);
-    const matched = orders.filter(o => {
+    if (!cleanClient) return [];
+    return orders.filter(o => {
       const oClient = normalizeText(o.client);
+      if (!oClient) return false;
       return oClient.includes(cleanClient) || cleanClient.includes(oClient);
     });
-    return matched.length > 0 ? matched : orders;
   }, [orders, activeClientName]);
 
-  const displayOrders = clientOrders;
-
-  const clientResponses = useMemo(() => {
+  const displayResponses = useMemo(() => {
     if (!activeClientName || activeClientName === 'Área do Cliente') return responses;
     const cleanClient = normalizeText(activeClientName);
-    const matched = responses.filter(r => {
+    if (!cleanClient) return [];
+    return responses.filter(r => {
       const clientInResp = normalizeText(r.answers?.os_cliente || r.answers?.empresa || r.answers?.cliente || '');
+      if (!clientInResp) return false;
       return clientInResp.includes(cleanClient) || cleanClient.includes(clientInResp);
     });
-    return matched.length > 0 ? matched : responses;
   }, [responses, activeClientName]);
-
-  const displayResponses = clientResponses;
 
   // Extração e Normalização de Equipamentos a partir dos Laudos Técnicos
   const allEquipments = useMemo<EquipmentRecord[]>(() => {

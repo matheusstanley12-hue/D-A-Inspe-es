@@ -21,9 +21,9 @@ export default function ClientManager() {
   }, []);
 
   const filteredClients = clients.filter(c => 
-    c.companyName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    c.cnpj.includes(searchTerm) ||
-    c.contactName?.toLowerCase().includes(searchTerm.toLowerCase())
+    (c.companyName || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+    (c.cnpj || '').includes(searchTerm) ||
+    (c.contactName || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleOpenModal = (client: SystemClient | null = null) => {

@@ -1,17 +1,20 @@
 import { useState, useEffect } from 'react';
 import { Edit2, Trash2, Shield, User, Mail, UserPlus, CheckCircle, XCircle, Key, RefreshCw } from 'react-feather';
 import toast from 'react-hot-toast';
-import { createClient } from '@supabase/supabase-js';
+import { createEphemeralSupabaseClient } from './supabaseClient';
 import {
   getSystemUsers,
   saveSystemUsers,
   resetUserPasswordToDefault,
   syncFromServer,
+  getClients,
+  CLIENTS_CHANGE_EVENT,
   DEFAULT_INITIAL_PASSWORD,
   MASTER_DEV_EMAIL,
   USERS_CHANGE_EVENT,
   getActiveUnit,
   type OperationalUnit,
+  type SystemClient,
   type SystemUser,
 } from './stores/formulariosStore';
 
@@ -31,6 +34,7 @@ const ROLE_LABELS: Record<string, string> = {
 
 export default function UserManager() {
   const [users, setUsers] = useState<SystemUser[]>(() => getSystemUsers());
+  const [clients, setClients] = useState<SystemClient[]>(() => getClients('ALL'));
   const [showModal, setShowModal] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
 
@@ -55,8 +59,13 @@ export default function UserManager() {
   useEffect(() => {
     syncFromServer();
     const syncUsers = () => setUsers(getSystemUsers());
+    const syncClients = () => setClients(getClients('ALL'));
     window.addEventListener(USERS_CHANGE_EVENT, syncUsers);
-    return () => window.removeEventListener(USERS_CHANGE_EVENT, syncUsers);
+    window.addEventListener(CLIENTS_CHANGE_EVENT, syncClients);
+    return () => {
+      window.removeEventListener(USERS_CHANGE_EVENT, syncUsers);
+      window.removeEventListener(CLIENTS_CHANGE_EVENT, syncClients);
+    };
   }, []);
 
   // O usuário desenvolvedor master fica oculto da listagem comum de usuários
@@ -139,7 +148,8 @@ export default function UserManager() {
               status: formData.status,
               unit: formData.unit,
               company: formData.role === 'cliente' ? formData.company : undefined,
-              password: formData.resetPasswordOnEdit ? DEFAULT_INITIAL_PASSWORD : u.password,
+              password: '',
+              passwordHash: formData.resetPasswordOnEdit ? undefined : u.passwordHash,
               mustChangePassword: formData.resetPasswordOnEdit ? true : u.mustChangePassword,
               passwordChangedAt: formData.resetPasswordOnEdit ? undefined : u.passwordChangedAt,
               updatedAt: nowTs,
@@ -165,12 +175,7 @@ export default function UserManager() {
         let createdUserId = 'usr_' + nowTs;
 
         try {
-          const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://mrtujthqbdgbidypbzsr.supabase.co';
-          const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1ydHVqdGhxYmRnYmlkeXBienNyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMjgyOTcsImV4cCI6MjEwMzYwNDI5N30.C4DAVrrxHCRvqrYaRx-xquKtST7jtQuBgxca4CYRxgA';
-
-          const tempClient = createClient(supabaseUrl, supabaseAnonKey, {
-            auth: { persistSession: false, autoRefreshToken: false }
-          });
+          const tempClient = createEphemeralSupabaseClient();
 
           const { data, error } = await tempClient.auth.signUp({
             email: cleanEmail,
@@ -180,6 +185,7 @@ export default function UserManager() {
                 name: formData.name.trim(),
                 role: formData.role,
                 status: formData.status,
+                unit: formData.unit,
                 company: formData.role === 'cliente' ? formData.company : undefined,
                 must_change_password: true,
               }
@@ -197,7 +203,7 @@ export default function UserManager() {
           id: createdUserId,
           name: formData.name.trim(),
           email: cleanEmail,
-          password: DEFAULT_INITIAL_PASSWORD,
+          password: '',
           role: formData.role,
           status: formData.status,
           company: formData.role === 'cliente' ? formData.company : undefined,
@@ -461,12 +467,19 @@ export default function UserManager() {
                     className="w-full px-3 py-2 border border-orange-200 bg-orange-50 rounded-md text-sm focus:ring-1 focus:ring-orange-500 font-medium text-orange-900" 
                   >
                     <option value="">Selecione a empresa vinculada...</option>
-                    <option value="CORACORTHE">CORACORTHE</option>
-                    <option value="Fabrica ABC">Fábrica ABC</option>
-                    <option value="Mercado Central">Mercado Central</option>
-                    <option value="Weir">Weir</option>
-                    <option value="JRDL">JRDL</option>
-                    <option value="GALEÃO">GALEÃO</option>
+                    {Array.from(
+                      new Set([
+                        ...clients.map(c => c.companyName).filter(Boolean),
+                        'CORACORTHE',
+                        'Fabrica ABC',
+                        'Mercado Central',
+                        'Weir',
+                        'JRDL',
+                        'GALEÃO',
+                      ])
+                    ).map(companyName => (
+                      <option key={companyName} value={companyName}>{companyName}</option>
+                    ))}
                   </select>
                   <p className="text-[10px] text-gray-400 mt-1">Este usuário só terá acesso aos relatórios desta empresa.</p>
                 </div>
