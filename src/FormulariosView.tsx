@@ -14,6 +14,7 @@ import {
   getFormResponses, RESPONSES_CHANGE_EVENT
 } from './stores/formulariosStore';
 import { generateCorporateFormResponsePDF } from './utils/pdfHeader';
+import { formatSafeDate } from './utils/formatDate';
 import toast from 'react-hot-toast';
 
 let formIdCounter = 0;
@@ -415,7 +416,7 @@ export default function FormulariosView({ readOnly = false }: { readOnly?: boole
                             <span className="font-extrabold text-sm text-gray-900">{resp.inspectorName}</span>
                             <span className="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">Enviado</span>
                           </div>
-                          <span className="text-xs text-gray-400">{new Date(resp.submittedAt).toLocaleString('pt-BR')}</span>
+                          <span className="text-xs text-gray-400">{formatSafeDate(resp.submittedAt, 'dd/MM/yyyy HH:mm', 'Data não informada')}</span>
                         </div>
                         <button
                           onClick={async () => {
@@ -528,7 +529,7 @@ export default function FormulariosView({ readOnly = false }: { readOnly?: boole
         </div>
 
         {/* Scrollable builder body */}
-        <div className="flex-1 overflow-y-auto pb-16 space-y-4">
+        <div className="flex-1 overflow-y-auto pb-52 space-y-4">
 
           {/* Form settings card */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
@@ -693,16 +694,29 @@ export default function FormulariosView({ readOnly = false }: { readOnly?: boole
                     </div>
                   )}
 
-                  {/* Required toggle (only when selected) */}
+                  {/* Required & photo GPS toggles (only when selected) */}
                   {isSelected && (
-                    <div className="flex items-center justify-between pt-3 border-t border-gray-100" onClick={e => e.stopPropagation()}>
-                      <span className="text-xs font-semibold text-gray-500">Resposta obrigatória</span>
-                      <button
-                        onClick={() => updateField(field.id, { required: !field.required })}
-                        className={`relative w-10 h-5 rounded-full transition-colors ${field.required ? 'bg-blue-600' : 'bg-gray-200'}`}
-                      >
-                        <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${field.required ? 'translate-x-5' : 'translate-x-0.5'}`} />
-                      </button>
+                    <div className="pt-3 border-t border-gray-100 space-y-2.5" onClick={e => e.stopPropagation()}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-gray-500">Resposta obrigatória</span>
+                        <button
+                          onClick={() => updateField(field.id, { required: !field.required })}
+                          className={`relative w-10 h-5 rounded-full transition-colors ${field.required ? 'bg-blue-600' : 'bg-gray-200'}`}
+                        >
+                          <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${field.required ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                        </button>
+                      </div>
+                      {field.type === 'photo' && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-gray-500">Carimbar data/hora e GPS na foto</span>
+                          <button
+                            onClick={() => updateField(field.id, { stampGpsTimestamp: !(field.stampGpsTimestamp ?? true) })}
+                            className={`relative w-10 h-5 rounded-full transition-colors ${(field.stampGpsTimestamp ?? true) ? 'bg-blue-600' : 'bg-gray-200'}`}
+                          >
+                            <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${(field.stampGpsTimestamp ?? true) ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -721,7 +735,7 @@ export default function FormulariosView({ readOnly = false }: { readOnly?: boole
             {showTypeMenu === 'add-new' && (
               <>
                 <div className="fixed inset-0 z-40" onMouseDown={() => setShowTypeMenu(null)} />
-                <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-white border border-gray-200 rounded-2xl shadow-2xl z-50 p-2 grid grid-cols-2 gap-1 w-72" onMouseDown={e => e.stopPropagation()}>
+                <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 bg-white border border-gray-200 rounded-2xl shadow-2xl z-50 p-2 grid grid-cols-2 gap-1 w-72" onMouseDown={e => e.stopPropagation()}>
                   {FIELD_TYPE_CONFIGS.map(ft => {
                     const FtI = ft.Icon;
                     return (
@@ -800,7 +814,7 @@ function FormCard({
         <div className="flex items-center text-xs text-gray-400 mb-4 space-x-2">
           <span className="font-semibold text-gray-600">{form.fields.length} campos</span>
           <span>·</span>
-          <span>{new Date(form.createdAt).toLocaleDateString('pt-BR')}</span>
+          <span>{formatSafeDate(form.createdAt, 'dd/MM/yyyy', 'Recente')}</span>
         </div>
 
         {confirmingDelete ? (

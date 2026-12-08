@@ -4,7 +4,7 @@ import { Search, Filter, Eye, Download, CheckCircle, Clock, AlertCircle, FileTex
 import { format } from 'date-fns';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { addSystemPDFHeader } from './utils/pdfHeader';
+import { addSystemPDFHeader, saveOrDownloadPDF } from './utils/pdfHeader';
 import { downloadCsv } from './utils/csv';
 import toast from 'react-hot-toast';
 import { 
@@ -78,7 +78,7 @@ export default function ServiceOrdersView() {
         ]
       });
 
-      doc.save(`${order.code}_${order.client.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);
+      await saveOrDownloadPDF(doc, `${order.code}_${order.client.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);
       toast.success('PDF baixado com sucesso!');
     } catch (err) {
       console.error(err);
@@ -125,15 +125,23 @@ export default function ServiceOrdersView() {
       return;
     }
 
+    const matchedInspector = inspectors.find(u => u.name === inspector);
+    const matchedClient = clients.find(c => c.companyName === client);
+    const currentUnit = getActiveUnit();
+    const resolvedUnit = matchedClient?.unit && matchedClient.unit !== 'TODAS'
+      ? matchedClient.unit
+      : (currentUnit === 'TODAS' ? 'SP' : currentUnit);
+
     const code = `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
     const newOrder: ServiceOrder = {
       id: 'os_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       code,
       client,
       inspector,
+      inspectorEmail: matchedInspector?.email,
       type,
       location,
-      unit: getActiveUnit(),
+      unit: resolvedUnit,
       status: 'Agendada',
       date,
       StartTime,
@@ -482,15 +490,15 @@ export default function ServiceOrdersView() {
       {/* Modal Nova O.S. */}
       {isNewModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-[slideIn_0.2s_ease-out]">
-            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-[slideIn_0.2s_ease-out]">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50 shrink-0">
               <h2 className="text-lg font-extrabold text-gray-900">Nova Ordem de Serviço</h2>
               <button onClick={() => setIsNewModalOpen(false)} className="text-gray-400 hover:text-gray-600 p-2 rounded-full hover:bg-gray-200 transition-colors cursor-pointer">
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateOrder} className="p-6 space-y-4">
+            <form onSubmit={handleCreateOrder} className="p-6 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2">
                   <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">Cliente / Empresa *</label>

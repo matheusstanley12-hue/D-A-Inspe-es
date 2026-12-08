@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Capacitor } from '@capacitor/core';
 import { Lock, Eye, EyeOff, User, ArrowRight, Key, CheckCircle, Moon, Sun, Mail, LogIn, Shield } from 'react-feather';
 import logoUrl from './assets/logo.jpg';
 import logoTightUrl from './assets/logo-tight.png';
 import profluxBgUrl from './assets/proflux-bg.png';
+import { detectNativeApk } from './utils/platform';
 
 export interface PendingFirstAccessUser {
   email: string;
@@ -24,19 +24,6 @@ interface LoginProps {
 }
 
 const REMEMBER_EMAIL_KEY = 'da_remember_email';
-
-function detectNativeApk(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    if (Capacitor.isNativePlatform()) return true;
-  } catch {
-    // ignore
-  }
-  return (
-    window.location.protocol === 'capacitor:' ||
-    (window.location.hostname === 'localhost' && window.location.port === '')
-  );
-}
 
 const Login = ({
   onLogin,
@@ -347,7 +334,7 @@ const Login = ({
       <div className="absolute -bottom-24 -left-16 w-[420px] h-[420px] bg-blue-300/20 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-24 -right-16 w-[420px] h-[420px] bg-sky-300/20 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-[960px] md:h-[550px] md:max-h-[88vh] bg-[#03132b] rounded-[22px] p-2.5 shadow-[0_24px_60px_-12px_rgba(3,19,43,0.45)] border border-[#0e2a52] flex flex-col md:flex-row items-stretch relative z-10 overflow-hidden my-auto">
+      <div className="w-full max-w-[960px] md:min-h-[550px] md:max-h-[92vh] bg-[#03132b] rounded-[22px] p-2.5 shadow-[0_24px_60px_-12px_rgba(3,19,43,0.45)] border border-[#0e2a52] flex flex-col md:flex-row items-stretch relative z-10 overflow-hidden my-auto">
 
         {/* Painel Esquerdo / Topo: PROFLUX Tecnologia */}
         <div

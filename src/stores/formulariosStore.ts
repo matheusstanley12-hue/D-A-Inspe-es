@@ -362,6 +362,7 @@ export function saveForms(forms: InspectionForm[], deletedFormIds?: string[]): v
     deletedFormIds.forEach(id => map.delete(id));
   }
   const finalForms = Array.from(map.values());
+  updateDeletedRegistry('forms', deletedFormIds, finalForms.map(f => f.id));
 
   idbSet(STORAGE_KEY, finalForms).catch(() => {});
   try {
@@ -382,6 +383,7 @@ export interface FormResponse {
   category?: string;
   unit?: OperationalUnit;
   inspectorName: string;
+  inspectorEmail?: string;
   inspectorSignature?: string;
   submittedAt: string;
   answers: Record<string, any>;
@@ -396,6 +398,75 @@ export interface FormResponse {
 
 export const RESPONSES_CHANGE_EVENT = 'da_form_responses_changed';
 const RESPONSES_STORAGE_KEY = 'da_inspecoes_form_responses_prod_v1';
+const SEEDED_DEFAULTS_KEY = 'da_inspecoes_seeded_defaults_v1';
+const DELETED_IDS_KEY = 'da_inspecoes_deleted_ids_v1';
+
+interface DeletedRegistry {
+  forms: string[];
+  responses: string[];
+  expenses: string[];
+  clients: string[];
+  orders: string[];
+  users: string[];
+}
+
+function getSeededFlags(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(SEEDED_DEFAULTS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function markSeeded(entity: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const flags = getSeededFlags();
+    if (!flags[entity]) {
+      flags[entity] = true;
+      localStorage.setItem(SEEDED_DEFAULTS_KEY, JSON.stringify(flags));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function getDeletedRegistry(): DeletedRegistry {
+  const empty: DeletedRegistry = { forms: [], responses: [], expenses: [], clients: [], orders: [], users: [] };
+  if (typeof window === 'undefined') return empty;
+  try {
+    const raw = localStorage.getItem(DELETED_IDS_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    return {
+      forms: Array.isArray(parsed.forms) ? parsed.forms.map(String) : [],
+      responses: Array.isArray(parsed.responses) ? parsed.responses.map(String) : [],
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses.map(String) : [],
+      clients: Array.isArray(parsed.clients) ? parsed.clients.map(String) : [],
+      orders: Array.isArray(parsed.orders) ? parsed.orders.map(String) : [],
+      users: Array.isArray(parsed.users) ? parsed.users.map(String) : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function updateDeletedRegistry(entity: keyof DeletedRegistry, addIds?: string[], removeIds?: string[]): void {
+  if (typeof window === 'undefined') return;
+  if ((!addIds || addIds.length === 0) && (!removeIds || removeIds.length === 0)) return;
+  try {
+    const reg = getDeletedRegistry();
+    const set = new Set(reg[entity]);
+    addIds?.forEach(id => set.add(String(id)));
+    removeIds?.forEach(id => set.delete(String(id)));
+    reg[entity] = Array.from(set).slice(-300);
+    localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(reg));
+  } catch {
+    // ignore
+  }
+}
 
 let memoryResponses: FormResponse[] | null = null;
 let memoryExpenses: InspectorExpense[] | null = null;
@@ -686,18 +757,31 @@ function getDefaultFormResponses(): FormResponse[] {
 
 export function getAllRawFormResponses(): FormResponse[] {
   if (memoryResponses) return memoryResponses;
-  const defaults = getDefaultFormResponses();
+  const deleted = new Set(getDeletedRegistry().responses);
   try {
     const stored = localStorage.getItem(RESPONSES_STORAGE_KEY);
     if (stored) {
-      const all = (JSON.parse(stored) as FormResponse[]).filter(r => r && r.id !== 'resp_default_001');
+      const parsed = (JSON.parse(stored) as FormResponse[]).filter(
+        r => r && r.id !== 'resp_default_001' && !deleted.has(String(r.id))
+      );
+      if (getSeededFlags().responses) {
+        memoryResponses = parsed;
+        return parsed;
+      }
+      const defaults = getDefaultFormResponses().filter(d => !deleted.has(String(d.id)));
       const map = new Map<string, FormResponse>();
       defaults.forEach(d => map.set(d.id, d));
-      all.forEach(r => map.set(r.id, r));
+      parsed.forEach(r => map.set(r.id, r));
       const merged = Array.from(map.values());
+      markSeeded('responses');
       memoryResponses = merged;
       return merged;
     }
+  } catch { /* ignore */ }
+  const defaults = getDefaultFormResponses().filter(d => !deleted.has(String(d.id)));
+  markSeeded('responses');
+  try {
+    localStorage.setItem(RESPONSES_STORAGE_KEY, JSON.stringify(defaults));
   } catch { /* ignore */ }
   memoryResponses = defaults;
   return defaults;
@@ -714,7 +798,7 @@ export function getFormResponses(formId?: string, unitFilter?: OperationalUnit |
 }
 
 export function saveFormResponse(response: FormResponse): void {
-  if (!response.unit) {
+  if (!response.unit || response.unit === 'TODAS') {
     const current = getActiveUnit();
     response.unit = current === 'TODAS' ? 'SP' : current;
   }
@@ -734,7 +818,7 @@ export function saveFormResponse(response: FormResponse): void {
   }
 
   window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
-  pushSyncToServer({ responses: updated });
+  pushSyncToServer({ responses: [response] });
 }
 
 // ============================================================
@@ -780,7 +864,7 @@ export function getExpenses(unitFilter?: OperationalUnit | 'ALL'): InspectorExpe
 }
 
 export function saveExpense(expense: InspectorExpense): void {
-  if (!expense.unit) {
+  if (!expense.unit || expense.unit === 'TODAS') {
     const current = getActiveUnit();
     expense.unit = current === 'TODAS' ? 'SP' : current;
   }
@@ -798,7 +882,7 @@ export function saveExpense(expense: InspectorExpense): void {
     } catch { /* ignore */ }
   }
   window.dispatchEvent(new Event(EXPENSES_CHANGE_EVENT));
-  pushSyncToServer({ expenses: updated });
+  pushSyncToServer({ expenses: [expense] });
 }
 
 // ============================================================
@@ -905,19 +989,30 @@ export function getDefaultClients(): SystemClient[] {
 }
 
 export function getAllRawClients(): SystemClient[] {
-  if (memoryClients && memoryClients.length > 0) return memoryClients;
-  const defaults = getDefaultClients();
+  if (memoryClients) return memoryClients;
+  const deleted = new Set(getDeletedRegistry().clients);
   try {
     const stored = localStorage.getItem(CLIENTS_STORAGE_KEY);
     if (stored) {
-      const parsed = JSON.parse(stored) as SystemClient[];
+      const parsed = (JSON.parse(stored) as SystemClient[]).filter(c => c && !deleted.has(String(c.id)));
+      if (getSeededFlags().clients) {
+        memoryClients = parsed;
+        return parsed;
+      }
+      const defaults = getDefaultClients().filter(d => !deleted.has(String(d.id)));
       const map = new Map<string, SystemClient>();
       defaults.forEach(d => map.set(d.id, d));
       parsed.forEach(c => map.set(c.id, c));
       const merged = Array.from(map.values());
+      markSeeded('clients');
       memoryClients = merged;
       return merged;
     }
+  } catch { /* ignore */ }
+  const defaults = getDefaultClients().filter(d => !deleted.has(String(d.id)));
+  markSeeded('clients');
+  try {
+    localStorage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify(defaults));
   } catch { /* ignore */ }
   memoryClients = defaults;
   return defaults;
@@ -939,7 +1034,7 @@ export function saveClients(clients: SystemClient[], deletedClientIds?: string[]
 
   const stamped = clients.map(c => ({
     ...c,
-    unit: c.unit || (current === 'TODAS' ? 'SP' : current),
+    unit: c.unit && c.unit !== 'TODAS' ? c.unit : (current === 'TODAS' ? 'SP' : current),
   }));
 
   const map = new Map<string, SystemClient>();
@@ -949,6 +1044,7 @@ export function saveClients(clients: SystemClient[], deletedClientIds?: string[]
     deletedClientIds.forEach(id => map.delete(id));
   }
   const finalClients = Array.from(map.values());
+  updateDeletedRegistry('clients', deletedClientIds, finalClients.map(c => c.id));
   memoryClients = finalClients;
   idbSet(CLIENTS_STORAGE_KEY, finalClients).catch(() => {});
   try {
@@ -1145,19 +1241,30 @@ export function getDefaultServiceOrders(): ServiceOrder[] {
 }
 
 export function getAllRawServiceOrders(): ServiceOrder[] {
-  if (memoryOrders && memoryOrders.length > 0) return memoryOrders;
-  const defaults = getDefaultServiceOrders();
+  if (memoryOrders) return memoryOrders;
+  const deleted = new Set(getDeletedRegistry().orders);
   try {
     const stored = localStorage.getItem(ORDERS_STORAGE_KEY);
     if (stored) {
-      const parsed = JSON.parse(stored) as ServiceOrder[];
+      const parsed = (JSON.parse(stored) as ServiceOrder[]).filter(o => o && !deleted.has(String(o.id)));
+      if (getSeededFlags().orders) {
+        memoryOrders = parsed;
+        return parsed;
+      }
+      const defaults = getDefaultServiceOrders().filter(d => !deleted.has(String(d.id)));
       const map = new Map<string, ServiceOrder>();
       defaults.forEach(d => map.set(d.id, d));
       parsed.forEach(o => map.set(o.id, o));
       const merged = Array.from(map.values());
+      markSeeded('orders');
       memoryOrders = merged;
       return merged;
     }
+  } catch { /* ignore */ }
+  const defaults = getDefaultServiceOrders().filter(d => !deleted.has(String(d.id)));
+  markSeeded('orders');
+  try {
+    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(defaults));
   } catch { /* ignore */ }
   memoryOrders = defaults;
   return defaults;
@@ -1179,7 +1286,7 @@ export function saveServiceOrders(orders: ServiceOrder[], deletedOrderIds?: stri
 
   const stamped = orders.map(o => ({
     ...o,
-    unit: o.unit || (current === 'TODAS' ? 'SP' : current),
+    unit: o.unit && o.unit !== 'TODAS' ? o.unit : (current === 'TODAS' ? 'SP' : current),
   }));
 
   const map = new Map<string, ServiceOrder>();
@@ -1189,6 +1296,7 @@ export function saveServiceOrders(orders: ServiceOrder[], deletedOrderIds?: stri
     deletedOrderIds.forEach(id => map.delete(id));
   }
   const finalOrders = Array.from(map.values());
+  updateDeletedRegistry('orders', deletedOrderIds, finalOrders.map(o => o.id));
   memoryOrders = finalOrders;
   idbSet(ORDERS_STORAGE_KEY, finalOrders).catch(() => {});
   try {
@@ -1199,13 +1307,26 @@ export function saveServiceOrders(orders: ServiceOrder[], deletedOrderIds?: stri
 }
 
 export function upsertServiceOrder(order: ServiceOrder): void {
-  if (!order.unit) {
+  if (!order.unit || order.unit === 'TODAS') {
+    const matchedClient = getAllRawClients().find(
+      c => (c.companyName || '').trim().toLowerCase() === (order.client || '').trim().toLowerCase()
+    );
     const current = getActiveUnit();
-    order.unit = current === 'TODAS' ? 'SP' : current;
+    order.unit =
+      matchedClient?.unit && matchedClient.unit !== 'TODAS'
+        ? matchedClient.unit
+        : (current === 'TODAS' ? 'SP' : current);
   }
   const existing = getAllRawServiceOrders();
   const updated = [order, ...existing.filter(o => o.id !== order.id && o.code !== order.code)];
-  saveServiceOrders(updated);
+  updateDeletedRegistry('orders', undefined, [order.id]);
+  memoryOrders = updated;
+  idbSet(ORDERS_STORAGE_KEY, updated).catch(() => {});
+  try {
+    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(updated));
+  } catch { /* ignore */ }
+  window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
+  pushSyncToServer({ orders: [order] });
 }
 
 // ============================================================
@@ -1225,6 +1346,7 @@ export interface SystemUser {
   status: 'ativo' | 'inativo';
   company?: string;
   unit?: OperationalUnit;
+  gender?: 'masculino' | 'feminino';
   mustChangePassword: boolean;
   passwordChangedAt?: string;
   updatedAt?: number;
@@ -1372,6 +1494,7 @@ export const DEFAULT_SYSTEM_USERS: SystemUser[] = [
     password: DEFAULT_INITIAL_PASSWORD,
     role: 'inspetor',
     unit: 'TODAS',
+    gender: 'feminino',
     status: 'ativo',
     mustChangePassword: true,
     updatedAt: 0,
@@ -1756,19 +1879,153 @@ export function resetUserPasswordToDefault(userId: string): SystemUser | null {
 }
 
 // ============================================================
-// Sincronização em Tempo Real (Supabase Cloud + App Mobile + Sistema Web)
+// Sincronização em Tempo Real (Supabase Cloud + Outbox Offline + Rede Local LAN)
 // ============================================================
-const DEFAULT_SERVER_URLS = [
-  typeof window !== 'undefined' && window.location.origin.startsWith('http') && !window.location.origin.includes('localhost')
-    ? `${window.location.origin}/api/sync`
-    : null,
+export const OUTBOX_CHANGE_EVENT = 'da_outbox_changed';
+const OUTBOX_STORAGE_KEY = 'da_inspecoes_sync_outbox_v1';
+
+export interface SyncPayload {
+  forms?: InspectionForm[];
+  replaceForms?: boolean;
+  deletedFormIds?: string[];
+  responses?: FormResponse[];
+  expenses?: InspectorExpense[];
+  clients?: SystemClient[];
+  replaceClients?: boolean;
+  deletedClientIds?: string[];
+  orders?: ServiceOrder[];
+  replaceOrders?: boolean;
+  deletedOrderIds?: string[];
+  users?: SystemUser[];
+  replaceUsers?: boolean;
+  deletedUserIds?: string[];
+}
+
+function createEmptyOutbox(): SyncPayload {
+  return {};
+}
+
+function hasOutboxEntries(box: SyncPayload): boolean {
+  return Boolean(
+    (box.forms && box.forms.length > 0) ||
+    (box.deletedFormIds && box.deletedFormIds.length > 0) ||
+    (box.responses && box.responses.length > 0) ||
+    (box.expenses && box.expenses.length > 0) ||
+    (box.clients && box.clients.length > 0) ||
+    (box.deletedClientIds && box.deletedClientIds.length > 0) ||
+    (box.orders && box.orders.length > 0) ||
+    (box.deletedOrderIds && box.deletedOrderIds.length > 0) ||
+    (box.users && box.users.length > 0) ||
+    (box.deletedUserIds && box.deletedUserIds.length > 0)
+  );
+}
+
+function loadOutbox(): SyncPayload {
+  if (typeof window === 'undefined') return createEmptyOutbox();
+  try {
+    const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as SyncPayload) : createEmptyOutbox();
+  } catch {
+    return createEmptyOutbox();
+  }
+}
+
+function saveOutbox(box: SyncPayload): void {
+  if (typeof window === 'undefined') return;
+  idbSet(OUTBOX_STORAGE_KEY, box).catch(() => {});
+  try {
+    if (hasOutboxEntries(box)) {
+      localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(box));
+    } else {
+      localStorage.removeItem(OUTBOX_STORAGE_KEY);
+    }
+  } catch {
+    // ignore se fotos no outbox excederem cota do localStorage (IndexedDB já persistiu)
+  }
+  window.dispatchEvent(new Event(OUTBOX_CHANGE_EVENT));
+}
+
+export function getPendingSyncCount(): number {
+  const box = loadOutbox();
+  return (
+    (box.forms?.length || 0) +
+    (box.deletedFormIds?.length || 0) +
+    (box.responses?.length || 0) +
+    (box.expenses?.length || 0) +
+    (box.clients?.length || 0) +
+    (box.deletedClientIds?.length || 0) +
+    (box.orders?.length || 0) +
+    (box.deletedOrderIds?.length || 0) +
+    (box.users?.length || 0) +
+    (box.deletedUserIds?.length || 0)
+  );
+}
+
+function mergeByKey<T extends Record<string, any>>(
+  base: T[] | undefined,
+  incoming: T[] | undefined,
+  keyFn: (item: T) => string,
+  deletedIds?: Set<string>
+): T[] | undefined {
+  if ((!base || base.length === 0) && (!incoming || incoming.length === 0)) return undefined;
+  const map = new Map<string, T>();
+  base?.forEach(item => {
+    const k = keyFn(item);
+    if (k && !deletedIds?.has(k)) map.set(k, item);
+  });
+  incoming?.forEach(item => {
+    const k = keyFn(item);
+    if (k && !deletedIds?.has(k)) map.set(k, item);
+  });
+  return map.size > 0 ? Array.from(map.values()) : undefined;
+}
+
+function mergeIdLists(a?: string[], b?: string[], resurrectIds?: Set<string>): string[] | undefined {
+  const set = new Set<string>();
+  a?.forEach(id => set.add(String(id)));
+  b?.forEach(id => set.add(String(id)));
+  resurrectIds?.forEach(id => set.delete(String(id)));
+  return set.size > 0 ? Array.from(set) : undefined;
+}
+
+function mergeOutboxPayloads(existing: SyncPayload, incoming: SyncPayload): SyncPayload {
+  const delForms = mergeIdLists(existing.deletedFormIds, incoming.deletedFormIds, new Set((incoming.forms || []).map(f => f.id)));
+  const delClients = mergeIdLists(existing.deletedClientIds, incoming.deletedClientIds, new Set((incoming.clients || []).map(c => c.id)));
+  const delOrders = mergeIdLists(existing.deletedOrderIds, incoming.deletedOrderIds, new Set((incoming.orders || []).map(o => o.id)));
+  const delUsers = mergeIdLists(existing.deletedUserIds, incoming.deletedUserIds, new Set((incoming.users || []).map(u => String(u.id))));
+
+  return {
+    forms: incoming.replaceForms ? incoming.forms : mergeByKey(existing.forms, incoming.forms, f => f.id, new Set(delForms)),
+    replaceForms: Boolean(existing.replaceForms || incoming.replaceForms),
+    deletedFormIds: delForms,
+    responses: mergeByKey(existing.responses, incoming.responses, r => r.id),
+    expenses: mergeByKey(existing.expenses, incoming.expenses, e => e.id),
+    clients: incoming.replaceClients ? incoming.clients : mergeByKey(existing.clients, incoming.clients, c => c.id, new Set(delClients)),
+    replaceClients: Boolean(existing.replaceClients || incoming.replaceClients),
+    deletedClientIds: delClients,
+    orders: incoming.replaceOrders ? incoming.orders : mergeByKey(existing.orders, incoming.orders, o => o.id, new Set(delOrders)),
+    replaceOrders: Boolean(existing.replaceOrders || incoming.replaceOrders),
+    deletedOrderIds: delOrders,
+    users: mergeByKey(existing.users, incoming.users, u => (u.email || String(u.id)).trim().toLowerCase(), new Set(delUsers)),
+    replaceUsers: Boolean(existing.replaceUsers || incoming.replaceUsers),
+    deletedUserIds: delUsers,
+  };
+}
+
+function enqueueSyncOutbox(payload: SyncPayload): SyncPayload {
+  const merged = mergeOutboxPayloads(loadOutbox(), payload);
+  saveOutbox(merged);
+  return merged;
+}
+
+const DEFAULT_LAN_URLS = [
   'http://10.10.130.93:5173/api/sync',
   'http://10.10.131.201:5173/api/sync',
   'http://10.10.131.136:5173/api/sync',
   'http://10.10.131.94:5173/api/sync',
   'http://10.0.2.2:5173/api/sync',
   'http://localhost:5173/api/sync',
-].filter(Boolean) as string[];
+];
 
 export function getSyncServerUrl(): string {
   return localStorage.getItem('da_sync_server_url') || 'http://10.10.130.93:5173';
@@ -1776,36 +2033,63 @@ export function getSyncServerUrl(): string {
 
 export function setSyncServerUrl(url: string): void {
   const clean = url.trim().replace(/\/+$/, '').replace(/\/api\/sync$/, '');
-  localStorage.setItem('da_sync_server_url', clean);
-  syncFromServer();
+  if (!clean) {
+    localStorage.removeItem('da_sync_server_url');
+  } else {
+    localStorage.setItem('da_sync_server_url', clean);
+  }
+  syncFromServer(true);
 }
 
-function getCandidateSyncEndpoints(): string[] {
-  const custom = localStorage.getItem('da_sync_server_url');
+function isLocalDevOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return window.location.port === '5173' && (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+  );
+}
+
+function isNativeCapacitorOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.protocol === 'capacitor:' ||
+    (window.location.hostname === 'localhost' && window.location.port !== '5173')
+  );
+}
+
+function getCandidateSyncEndpoints(includeDefaultLanFallback = false): string[] {
+  if (typeof window === 'undefined') return [];
+  const isHttpsPage = window.location.protocol === 'https:';
+  const custom = localStorage.getItem('da_sync_server_url')?.trim();
   const list: string[] = [];
-  if (custom) {
-    const clean = custom.trim().replace(/\/+$/, '').replace(/\/api\/sync$/, '');
-    list.push(`${clean}/api/sync`);
+
+  if (isLocalDevOrigin()) {
+    list.push(`${window.location.origin}/api/sync`);
   }
-  for (const u of DEFAULT_SERVER_URLS) {
-    if (!list.includes(u)) list.push(u);
+
+  if (custom) {
+    const clean = custom.replace(/\/+$/, '').replace(/\/api\/sync$/, '');
+    const full = `${clean}/api/sync`;
+    if (!(isHttpsPage && full.startsWith('http://'))) {
+      list.push(full);
+    }
+  }
+
+  if (includeDefaultLanFallback && !isHttpsPage) {
+    for (const u of DEFAULT_LAN_URLS) {
+      if (isNativeCapacitorOrigin() && u.startsWith('http://localhost:5173')) continue;
+      if (!list.includes(u)) list.push(u);
+    }
   }
   return list;
 }
 
-// Sincronização direta com o Supabase Cloud
-async function syncToSupabase(payload: {
-  forms?: InspectionForm[];
-  replaceForms?: boolean;
-  deletedFormIds?: string[];
-  responses?: FormResponse[];
-  expenses?: InspectorExpense[];
-  clients?: SystemClient[];
-  deletedClientIds?: string[];
-  orders?: ServiceOrder[];
-  deletedOrderIds?: string[];
-  users?: SystemUser[];
-}): Promise<void> {
+// Sincronização direta com o Supabase Cloud retornando quais blocos tiveram sucesso e quais devem permanecer na fila offline
+async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
+  const remaining: SyncPayload = {};
+
   try {
     if (payload.responses && payload.responses.length > 0) {
       const rows = payload.responses.map(r => ({
@@ -1815,6 +2099,7 @@ async function syncToSupabase(payload: {
         category: r.category || 'Geral',
         unit: r.unit || 'SP',
         inspector_name: r.inspectorName,
+        inspector_email: r.inspectorEmail || null,
         inspector_signature: r.inspectorSignature || null,
         submitted_at: r.submittedAt,
         answers: r.answers || {},
@@ -1822,8 +2107,14 @@ async function syncToSupabase(payload: {
         attachments: r.attachments || [],
         updated_at: new Date().toISOString(),
       }));
-      await supabase.from('form_responses').upsert(rows);
+      const { error } = await supabase.from('form_responses').upsert(rows);
+      if (error) remaining.responses = payload.responses;
     }
+  } catch {
+    if (payload.responses?.length) remaining.responses = payload.responses;
+  }
+
+  try {
     if (payload.expenses && payload.expenses.length > 0) {
       const rows = payload.expenses.map(e => ({
         id: e.id,
@@ -1838,8 +2129,14 @@ async function syncToSupabase(payload: {
         created_at: e.createdAt,
         updated_at: new Date().toISOString(),
       }));
-      await supabase.from('expenses').upsert(rows);
+      const { error } = await supabase.from('expenses').upsert(rows);
+      if (error) remaining.expenses = payload.expenses;
     }
+  } catch {
+    if (payload.expenses?.length) remaining.expenses = payload.expenses;
+  }
+
+  try {
     if (payload.orders && payload.orders.length > 0) {
       const rows = payload.orders.map(o => ({
         id: o.id,
@@ -1864,11 +2161,29 @@ async function syncToSupabase(payload: {
         finished_at: o.finishedAt || null,
         updated_at: new Date().toISOString(),
       }));
-      await supabase.from('service_orders').upsert(rows);
+      const { error } = await supabase.from('service_orders').upsert(rows);
+      if (error) {
+        remaining.orders = payload.orders;
+        remaining.replaceOrders = payload.replaceOrders;
+      }
     }
+  } catch {
+    if (payload.orders?.length) {
+      remaining.orders = payload.orders;
+      remaining.replaceOrders = payload.replaceOrders;
+    }
+  }
+
+  try {
     if (payload.deletedOrderIds && payload.deletedOrderIds.length > 0) {
-      await supabase.from('service_orders').delete().in('id', payload.deletedOrderIds);
+      const { error } = await supabase.from('service_orders').delete().in('id', payload.deletedOrderIds);
+      if (error) remaining.deletedOrderIds = payload.deletedOrderIds;
     }
+  } catch {
+    if (payload.deletedOrderIds?.length) remaining.deletedOrderIds = payload.deletedOrderIds;
+  }
+
+  try {
     if (payload.clients && payload.clients.length > 0) {
       const rows = payload.clients.map(c => ({
         id: c.id,
@@ -1883,40 +2198,70 @@ async function syncToSupabase(payload: {
         status: c.status || 'ativo',
         updated_at: new Date().toISOString(),
       }));
-      await supabase.from('clients').upsert(rows);
-    }
-    if (payload.deletedClientIds && payload.deletedClientIds.length > 0) {
-      await supabase.from('clients').delete().in('id', payload.deletedClientIds);
-    }
-    if ((payload.forms && payload.forms.length > 0) || (payload.deletedFormIds && payload.deletedFormIds.length > 0)) {
-      pushingFormsInFlight += 1;
-      try {
-        if (payload.forms && payload.forms.length > 0) {
-          const rows = payload.forms.map(f => ({
-            id: f.id,
-            name: f.name,
-            description: f.description || '',
-            category: f.category || 'Geral',
-            unit: f.unit || 'TODAS',
-            status: f.status || 'published',
-            color: f.color || 'blue',
-            fields: f.fields || [],
-            updated_at: new Date().toISOString(),
-          }));
-          await supabase.from('forms').upsert(rows);
-        }
-        if (payload.deletedFormIds && payload.deletedFormIds.length > 0) {
-          await supabase.from('forms').delete().in('id', payload.deletedFormIds);
-        }
-      } finally {
-        pushingFormsInFlight = Math.max(0, pushingFormsInFlight - 1);
+      const { error } = await supabase.from('clients').upsert(rows);
+      if (error) {
+        remaining.clients = payload.clients;
+        remaining.replaceClients = payload.replaceClients;
       }
     }
+  } catch {
+    if (payload.clients?.length) {
+      remaining.clients = payload.clients;
+      remaining.replaceClients = payload.replaceClients;
+    }
+  }
+
+  try {
+    if (payload.deletedClientIds && payload.deletedClientIds.length > 0) {
+      const { error } = await supabase.from('clients').delete().in('id', payload.deletedClientIds);
+      if (error) remaining.deletedClientIds = payload.deletedClientIds;
+    }
+  } catch {
+    if (payload.deletedClientIds?.length) remaining.deletedClientIds = payload.deletedClientIds;
+  }
+
+  if ((payload.forms && payload.forms.length > 0) || (payload.deletedFormIds && payload.deletedFormIds.length > 0)) {
+    pushingFormsInFlight += 1;
+    try {
+      if (payload.forms && payload.forms.length > 0) {
+        const rows = payload.forms.map(f => ({
+          id: f.id,
+          name: f.name,
+          description: f.description || '',
+          category: f.category || 'Geral',
+          unit: f.unit || 'TODAS',
+          status: f.status || 'published',
+          color: f.color || 'blue',
+          fields: f.fields || [],
+          updated_at: new Date().toISOString(),
+        }));
+        const { error } = await supabase.from('forms').upsert(rows);
+        if (error) {
+          remaining.forms = payload.forms;
+          remaining.replaceForms = payload.replaceForms;
+        }
+      }
+      if (payload.deletedFormIds && payload.deletedFormIds.length > 0) {
+        const { error } = await supabase.from('forms').delete().in('id', payload.deletedFormIds);
+        if (error) remaining.deletedFormIds = payload.deletedFormIds;
+      }
+    } catch {
+      if (payload.forms?.length) {
+        remaining.forms = payload.forms;
+        remaining.replaceForms = payload.replaceForms;
+      }
+      if (payload.deletedFormIds?.length) remaining.deletedFormIds = payload.deletedFormIds;
+    } finally {
+      pushingFormsInFlight = Math.max(0, pushingFormsInFlight - 1);
+    }
+  }
+
+  try {
     if (payload.users && payload.users.length > 0) {
-      await Promise.allSettled(
-        payload.users
-          .filter(u => u && u.email && u.updatedAt && u.updatedAt > 0)
-          .map(u =>
+      const syncableUsers = payload.users.filter(u => u && u.email && u.updatedAt && u.updatedAt > 0);
+      if (syncableUsers.length > 0) {
+        const results = await Promise.allSettled(
+          syncableUsers.map(u =>
             supabase
               .from('profiles')
               .update({
@@ -1931,17 +2276,128 @@ async function syncToSupabase(payload: {
               })
               .eq('email', u.email.trim().toLowerCase())
           )
-      );
+        );
+        const failedUsers = syncableUsers.filter((_, idx) => {
+          const r = results[idx];
+          return r.status === 'rejected' || Boolean(r.value?.error);
+        });
+        if (failedUsers.length > 0) {
+          remaining.users = failedUsers;
+        }
+      }
+    }
+    if (payload.deletedUserIds && payload.deletedUserIds.length > 0) {
+      const { error } = await supabase.from('profiles').delete().in('id', payload.deletedUserIds);
+      if (error) remaining.deletedUserIds = payload.deletedUserIds;
     }
   } catch {
-    // Silencia erros caso as tabelas do Supabase ainda não tenham sido criadas ou esteja offline
+    if (payload.users?.length) remaining.users = payload.users;
+    if (payload.deletedUserIds?.length) remaining.deletedUserIds = payload.deletedUserIds;
+  }
+
+  return remaining;
+}
+
+let flushInFlight: Promise<boolean> | null = null;
+
+async function flushOutboxToSupabase(): Promise<boolean> {
+  if (flushInFlight) return flushInFlight;
+  flushInFlight = (async () => {
+    const currentOutbox = loadOutbox();
+    if (!hasOutboxEntries(currentOutbox)) return true;
+
+    const remaining = await syncToSupabase(currentOutbox);
+    // Preserva mutações que possam ter entrado durante o await
+    const latestOutbox = loadOutbox();
+    const cleanedLatest = subtractCompletedFromOutbox(latestOutbox, currentOutbox, remaining);
+    saveOutbox(cleanedLatest);
+    return !hasOutboxEntries(remaining);
+  })().finally(() => {
+    flushInFlight = null;
+  });
+  return flushInFlight;
+}
+
+function subtractCompletedFromOutbox(latest: SyncPayload, attempted: SyncPayload, remaining: SyncPayload): SyncPayload {
+  const filterPending = <T extends Record<string, any>>(
+    latestArr: T[] | undefined,
+    attemptedArr: T[] | undefined,
+    remainingArr: T[] | undefined,
+    keyFn: (x: T) => string
+  ): T[] | undefined => {
+    if (!latestArr || latestArr.length === 0) return remainingArr;
+    const remKeys = new Set((remainingArr || []).map(keyFn));
+    const attKeys = new Set((attemptedArr || []).map(keyFn));
+    const kept = latestArr.filter(item => {
+      const k = keyFn(item);
+      if (remKeys.has(k)) return true;
+      if (!attKeys.has(k)) return true;
+      const attItem = attemptedArr?.find(a => keyFn(a) === k);
+      return attItem !== undefined && JSON.stringify(attItem) !== JSON.stringify(item);
+    });
+    return kept.length > 0 ? kept : undefined;
+  };
+
+  const filterDelIds = (latestIds?: string[], attemptedIds?: string[], remainingIds?: string[]): string[] | undefined => {
+    const rem = new Set((remainingIds || []).map(String));
+    const att = new Set((attemptedIds || []).map(String));
+    const set = new Set<string>(rem);
+    latestIds?.forEach(id => {
+      const s = String(id);
+      if (!att.has(s) || rem.has(s)) set.add(s);
+    });
+    return set.size > 0 ? Array.from(set) : undefined;
+  };
+
+  return {
+    forms: filterPending(latest.forms, attempted.forms, remaining.forms, f => f.id),
+    replaceForms: remaining.replaceForms,
+    deletedFormIds: filterDelIds(latest.deletedFormIds, attempted.deletedFormIds, remaining.deletedFormIds),
+    responses: filterPending(latest.responses, attempted.responses, remaining.responses, r => r.id),
+    expenses: filterPending(latest.expenses, attempted.expenses, remaining.expenses, e => e.id),
+    clients: filterPending(latest.clients, attempted.clients, remaining.clients, c => c.id),
+    replaceClients: remaining.replaceClients,
+    deletedClientIds: filterDelIds(latest.deletedClientIds, attempted.deletedClientIds, remaining.deletedClientIds),
+    orders: filterPending(latest.orders, attempted.orders, remaining.orders, o => o.id),
+    replaceOrders: remaining.replaceOrders,
+    deletedOrderIds: filterDelIds(latest.deletedOrderIds, attempted.deletedOrderIds, remaining.deletedOrderIds),
+    users: filterPending(latest.users, attempted.users, remaining.users, u => (u.email || String(u.id)).trim().toLowerCase()),
+    replaceUsers: remaining.replaceUsers,
+    deletedUserIds: filterDelIds(latest.deletedUserIds, attempted.deletedUserIds, remaining.deletedUserIds),
+  };
+}
+
+function getSupabaseSeenMap(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem('da_supabase_tables_seen_v1');
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function markSupabaseTableSeen(table: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getSupabaseSeenMap();
+    if (!map[table]) {
+      map[table] = true;
+      localStorage.setItem('da_supabase_tables_seen_v1', JSON.stringify(map));
+    }
+  } catch {
+    // ignore
   }
 }
 
 async function syncFromSupabase(): Promise<boolean> {
   try {
+    // 1. Garante envio de todas as alterações offline pendentes antes de puxar estado do servidor
+    await flushOutboxToSupabase();
+
     let hasData = false;
-    const incoming: any = {};
+    const incoming: any = { authoritativeFromSupabase: true };
+    const seen = getSupabaseSeenMap();
 
     const [respRes, expRes, ordRes, cliRes, formRes, profRes] = await Promise.allSettled([
       supabase.from('form_responses').select('*').order('submitted_at', { ascending: false }).limit(200),
@@ -1952,80 +2408,93 @@ async function syncFromSupabase(): Promise<boolean> {
       supabase.from('profiles').select('*').limit(200),
     ]);
 
-    if (respRes.status === 'fulfilled' && !respRes.value.error && Array.isArray(respRes.value.data) && respRes.value.data.length > 0) {
-      incoming.responses = respRes.value.data.map((r: any) => ({
-        id: r.id,
-        formId: r.form_id,
-        formName: r.form_name,
-        category: r.category,
-        unit: (r.unit as OperationalUnit) || 'SP',
-        inspectorName: r.inspector_name,
-        inspectorSignature: r.inspector_signature,
-        submittedAt: r.submitted_at,
-        answers: r.answers || {},
-        fieldsSnapshot: r.fields_snapshot || [],
-        attachments: r.attachments || [],
-      }));
-      hasData = true;
+    if (respRes.status === 'fulfilled' && !respRes.value.error && Array.isArray(respRes.value.data)) {
+      if (respRes.value.data.length > 0 || seen.responses) {
+        if (respRes.value.data.length > 0) markSupabaseTableSeen('responses');
+        incoming.responses = respRes.value.data.map((r: any) => ({
+          id: r.id,
+          formId: r.form_id,
+          formName: r.form_name,
+          category: r.category,
+          unit: (r.unit as OperationalUnit) || 'SP',
+          inspectorName: r.inspector_name,
+          inspectorEmail: r.inspector_email || undefined,
+          inspectorSignature: r.inspector_signature,
+          submittedAt: r.submitted_at,
+          answers: r.answers || {},
+          fieldsSnapshot: r.fields_snapshot || [],
+          attachments: r.attachments || [],
+        }));
+        hasData = true;
+      }
     }
 
-    if (expRes.status === 'fulfilled' && !expRes.value.error && Array.isArray(expRes.value.data) && expRes.value.data.length > 0) {
-      incoming.expenses = expRes.value.data.map((e: any) => ({
-        id: e.id,
-        category: e.category,
-        valor: Number(e.valor) || 0,
-        description: e.description || '',
-        unit: (e.unit as OperationalUnit) || 'SP',
-        inspectorName: e.inspector_name,
-        createdAt: e.created_at,
-        receipt: !!e.receipt,
-        receiptUrl: e.receipt_url,
-        receiptName: e.receipt_name,
-      }));
-      hasData = true;
+    if (expRes.status === 'fulfilled' && !expRes.value.error && Array.isArray(expRes.value.data)) {
+      if (expRes.value.data.length > 0 || seen.expenses) {
+        if (expRes.value.data.length > 0) markSupabaseTableSeen('expenses');
+        incoming.expenses = expRes.value.data.map((e: any) => ({
+          id: e.id,
+          category: e.category,
+          valor: Number(e.valor) || 0,
+          description: e.description || '',
+          unit: (e.unit as OperationalUnit) || 'SP',
+          inspectorName: e.inspector_name,
+          createdAt: e.created_at,
+          receipt: !!e.receipt,
+          receiptUrl: e.receipt_url,
+          receiptName: e.receipt_name,
+        }));
+        hasData = true;
+      }
     }
 
-    if (ordRes.status === 'fulfilled' && !ordRes.value.error && Array.isArray(ordRes.value.data) && ordRes.value.data.length > 0) {
-      incoming.orders = ordRes.value.data.map((o: any) => ({
-        id: o.id,
-        code: o.code,
-        client: o.client,
-        location: o.location,
-        inspector: o.inspector,
-        inspectorEmail: o.inspector_email,
-        type: o.type,
-        formId: o.form_id,
-        unit: (o.unit as OperationalUnit) || 'SP',
-        status: o.status,
-        date: o.date,
-        StartTime: o.start_time,
-        EndTime: o.end_time,
-        progress: Number(o.progress) || 0,
-        notes: o.notes,
-        responseId: o.response_id,
-        recordedGpsTrail: o.recorded_gps_trail || [],
-        traveledKm: Number(o.traveled_km) || 0,
-        startedAt: o.started_at,
-        finishedAt: o.finished_at,
-      }));
-      hasData = true;
+    if (ordRes.status === 'fulfilled' && !ordRes.value.error && Array.isArray(ordRes.value.data)) {
+      if (ordRes.value.data.length > 0 || seen.orders) {
+        if (ordRes.value.data.length > 0) markSupabaseTableSeen('orders');
+        incoming.orders = ordRes.value.data.map((o: any) => ({
+          id: o.id,
+          code: o.code,
+          client: o.client,
+          location: o.location,
+          inspector: o.inspector,
+          inspectorEmail: o.inspector_email,
+          type: o.type,
+          formId: o.form_id,
+          unit: (o.unit as OperationalUnit) || 'SP',
+          status: o.status,
+          date: o.date,
+          StartTime: o.start_time,
+          EndTime: o.end_time,
+          progress: Number(o.progress) || 0,
+          notes: o.notes,
+          responseId: o.response_id,
+          recordedGpsTrail: o.recorded_gps_trail || [],
+          traveledKm: Number(o.traveled_km) || 0,
+          startedAt: o.started_at,
+          finishedAt: o.finished_at,
+        }));
+        hasData = true;
+      }
     }
 
-    if (cliRes.status === 'fulfilled' && !cliRes.value.error && Array.isArray(cliRes.value.data) && cliRes.value.data.length > 0) {
-      incoming.clients = cliRes.value.data.map((c: any) => ({
-        id: c.id,
-        companyName: c.company_name,
-        cnpj: c.cnpj,
-        contactName: c.contact_name,
-        email: c.email,
-        phone: c.phone,
-        address: c.address,
-        activeOvs: Number(c.active_ovs) || 0,
-        unit: (c.unit as OperationalUnit) || 'SP',
-        status: c.status,
-        createdAt: c.created_at,
-      }));
-      hasData = true;
+    if (cliRes.status === 'fulfilled' && !cliRes.value.error && Array.isArray(cliRes.value.data)) {
+      if (cliRes.value.data.length > 0 || seen.clients) {
+        if (cliRes.value.data.length > 0) markSupabaseTableSeen('clients');
+        incoming.clients = cliRes.value.data.map((c: any) => ({
+          id: c.id,
+          companyName: c.company_name,
+          cnpj: c.cnpj,
+          contactName: c.contact_name,
+          email: c.email,
+          phone: c.phone,
+          address: c.address,
+          activeOvs: Number(c.active_ovs) || 0,
+          unit: (c.unit as OperationalUnit) || 'SP',
+          status: c.status,
+          createdAt: c.created_at,
+        }));
+        hasData = true;
+      }
     }
 
     if (
@@ -2081,31 +2550,19 @@ async function syncFromSupabase(): Promise<boolean> {
   return false;
 }
 
-export async function pushSyncToServer(payload: {
-  forms?: InspectionForm[];
-  replaceForms?: boolean;
-  deletedFormIds?: string[];
-  responses?: FormResponse[];
-  expenses?: InspectorExpense[];
-  clients?: SystemClient[];
-  replaceClients?: boolean;
-  deletedClientIds?: string[];
-  orders?: ServiceOrder[];
-  replaceOrders?: boolean;
-  deletedOrderIds?: string[];
-  users?: SystemUser[];
-  replaceUsers?: boolean;
-  deletedUserIds?: string[];
-}): Promise<boolean> {
-  const safePayload = payload.users
+export async function pushSyncToServer(payload: SyncPayload): Promise<boolean> {
+  const safePayload: SyncPayload = payload.users
     ? { ...payload, users: sanitizeUsersForStorage(payload.users) }
     : payload;
 
-  // 1. Tenta sincronizar com Supabase Cloud imediatamente
-  syncToSupabase(safePayload).catch(() => {});
+  enqueueSyncOutbox(safePayload);
 
-  // 2. Tenta endpoints de rede local / LAN
-  const endpoints = getCandidateSyncEndpoints();
+  // 1. Tenta enviar fila acumulada ao Supabase Cloud
+  const supabaseOk = await flushOutboxToSupabase();
+
+  // 2. Envia também para servidor local LAN caso ativo
+  const endpoints = getCandidateSyncEndpoints(isLocalDevOrigin());
+  let lanOk = false;
   for (const url of endpoints) {
     try {
       const controller = new AbortController();
@@ -2120,89 +2577,117 @@ export async function pushSyncToServer(payload: {
       if (res.ok) {
         const data = await res.json();
         applyServerSyncData(data);
-        return true;
+        lanOk = true;
+        break;
       }
     } catch {
       // Tenta o próximo endpoint
     }
   }
-  return false;
+  return supabaseOk || lanOk;
 }
 
-export async function syncFromServer(): Promise<boolean> {
-  // 1. Puxa dados do Supabase Cloud
-  const supabaseOk = await syncFromSupabase();
+let activeSyncPromise: Promise<boolean> | null = null;
 
-  // 2. Puxa dos endpoints locais em paralelo (com timeout curto para não travar o login no APK)
-  const endpoints = getCandidateSyncEndpoints().filter(url => {
-    if (typeof window === 'undefined') return true;
-    // Em APK/Capacitor (http://localhost sem porta 5173), não tentar http://localhost:5173
-    const isCapacitorLocal = window.location.hostname === 'localhost' && window.location.port !== '5173';
-    if (isCapacitorLocal && url.startsWith('http://localhost:5173')) return false;
-    return true;
+export async function syncFromServer(forceLanDiscovery = false): Promise<boolean> {
+  if (activeSyncPromise) return activeSyncPromise;
+
+  activeSyncPromise = (async () => {
+    // 1. Envia pendências offline + puxa dados do Supabase Cloud
+    const supabaseOk = await syncFromSupabase();
+
+    // 2. Somente consulta endpoints LAN se estiver em ambiente local/configurado ou se Supabase falhou no APK
+    const includeFallback = forceLanDiscovery || (!supabaseOk && isNativeCapacitorOrigin());
+    const endpoints = getCandidateSyncEndpoints(includeFallback);
+    if (endpoints.length === 0) {
+      return supabaseOk;
+    }
+
+    try {
+      const results = await Promise.allSettled(
+        endpoints.map(async (url) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 700);
+          try {
+            const res = await fetch(url, { signal: controller.signal });
+            if (!res.ok) throw new Error('not ok');
+            const data = await res.json();
+            return { url, data };
+          } finally {
+            clearTimeout(timer);
+          }
+        })
+      );
+
+      const winner = results.find(
+        (r): r is PromiseFulfilledResult<{ url: string; data: any }> => r.status === 'fulfilled'
+      );
+
+      if (winner) {
+        const { url, data } = winner.value;
+        applyServerSyncData(data);
+        const localUsers = sanitizeUsersForStorage(getAllRawSystemUsers());
+        const serverUsers: SystemUser[] = Array.isArray(data.users) ? data.users : [];
+        const hasNewerLocalUser = localUsers.some(lu => {
+          const luRank = getUserRank(lu);
+          if (luRank <= 0) return false;
+          const su = serverUsers.find(s => s.email?.trim().toLowerCase() === lu.email?.trim().toLowerCase());
+          return !su || luRank > getUserRank(su);
+        });
+
+        if (((!data.forms || data.forms.length === 0) && getAllRawForms().length > 0) || hasNewerLocalUser || serverUsers.length === 0) {
+          fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              forms: getAllRawForms(),
+              responses: getAllRawFormResponses(),
+              expenses: getAllRawExpenses(),
+              clients: getAllRawClients(),
+              orders: getAllRawServiceOrders(),
+              users: localUsers,
+            }),
+          }).catch(() => {});
+        }
+        return true;
+      }
+    } catch {
+      // Offline ou sem servidor LAN ativo
+    }
+    return supabaseOk;
+  })().finally(() => {
+    activeSyncPromise = null;
   });
 
-  try {
-    const results = await Promise.allSettled(
-      endpoints.map(async (url) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 700);
-        try {
-          const res = await fetch(url, { signal: controller.signal });
-          if (!res.ok) throw new Error('not ok');
-          const data = await res.json();
-          return { url, data };
-        } finally {
-          clearTimeout(timer);
-        }
-      })
-    );
-
-    const winner = results.find(
-      (r): r is PromiseFulfilledResult<{ url: string; data: any }> => r.status === 'fulfilled'
-    );
-
-    if (winner) {
-      const { url, data } = winner.value;
-      applyServerSyncData(data);
-      const localUsers = getAllRawSystemUsers();
-      const serverUsers: SystemUser[] = Array.isArray(data.users) ? data.users : [];
-      const hasNewerLocalUser = localUsers.some(lu => {
-        const luRank = getUserRank(lu);
-        if (luRank <= 0) return false;
-        const su = serverUsers.find(s => s.email?.trim().toLowerCase() === lu.email?.trim().toLowerCase());
-        return !su || luRank > getUserRank(su);
-      });
-
-      if (((!data.forms || data.forms.length === 0) && getAllRawForms().length > 0) || hasNewerLocalUser || serverUsers.length === 0) {
-        fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            forms: getAllRawForms(),
-            responses: getAllRawFormResponses(),
-            expenses: getAllRawExpenses(),
-            clients: getAllRawClients(),
-            orders: getAllRawServiceOrders(),
-            users: localUsers,
-          }),
-        }).catch(() => {});
-      }
-      return true;
-    }
-  } catch {
-    // Offline ou sem servidor LAN ativo
-  }
-  return supabaseOk;
+  return activeSyncPromise;
 }
 
 function applyServerSyncData(data: any): void {
   if (!data) return;
+  const outbox = loadOutbox();
+  const isAuthoritative = Boolean(data.authoritativeFromSupabase);
+  const deleted = getDeletedRegistry();
 
-  if (Array.isArray(data.forms) && data.forms.length > 0) {
-    const rawForms = ensureBuiltInForms(
-      data.forms.map((f: any) => ({ ...f, unit: f.unit || 'TODAS' }))
-    );
+  if (
+    pushingFormsInFlight === 0 &&
+    Date.now() >= formsMutationLockUntil &&
+    Array.isArray(data.forms) &&
+    data.forms.length > 0
+  ) {
+    const deletedFormSet = new Set(deleted.forms);
+    const pendingForms = outbox.forms || [];
+    const formMap = new Map<string, InspectionForm>();
+    data.forms.forEach((f: any) => {
+      if (f && !deletedFormSet.has(String(f.id))) {
+        formMap.set(f.id, { ...f, unit: f.unit || 'TODAS' });
+      }
+    });
+    pendingForms.forEach(f => {
+      if (f && !deletedFormSet.has(String(f.id))) {
+        formMap.set(f.id, { ...f, unit: f.unit || 'TODAS' });
+      }
+    });
+    const rawForms = ensureBuiltInForms(Array.from(formMap.values()));
     idbSet(STORAGE_KEY, rawForms).catch(() => {});
     const currentStr = localStorage.getItem(STORAGE_KEY);
     const nextStr = JSON.stringify(rawForms);
@@ -2213,12 +2698,16 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.users) && data.users.length > 0) {
+    const deletedUserSet = new Set(deleted.users);
     const currentLocal = getAllRawSystemUsers();
-    const mergedUsers = mergeSystemUsersList(currentLocal, data.users);
+    const mergedUsers = mergeSystemUsersList(currentLocal, data.users).filter(
+      u => !deletedUserSet.has(String(u.id))
+    );
+    const storageSafe = sanitizeUsersForStorage(mergedUsers);
     memoryUsers = mergedUsers;
     try {
       const currentStr = localStorage.getItem(USERS_STORAGE_KEY);
-      const nextStr = JSON.stringify(mergedUsers);
+      const nextStr = JSON.stringify(storageSafe);
       if (currentStr !== nextStr) {
         localStorage.setItem(USERS_STORAGE_KEY, nextStr);
         window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
@@ -2230,11 +2719,17 @@ function applyServerSyncData(data: any): void {
 
   if (Array.isArray(data.responses)) {
     const localResponses = getAllRawFormResponses();
+    const pendingResp = outbox.responses || [];
     const map = new Map<string, FormResponse>();
-    for (const r of localResponses) {
-      if (r && r.id !== 'resp_default_001') map.set(r.id, { ...r, unit: r.unit || 'SP' });
+    if (!isAuthoritative) {
+      for (const r of localResponses) {
+        if (r && r.id !== 'resp_default_001') map.set(r.id, { ...r, unit: r.unit || 'SP' });
+      }
     }
     for (const r of data.responses) {
+      if (r && r.id !== 'resp_default_001') map.set(r.id, { ...r, unit: r.unit || 'SP' });
+    }
+    for (const r of pendingResp) {
       if (r && r.id !== 'resp_default_001') map.set(r.id, { ...r, unit: r.unit || 'SP' });
     }
     const merged = Array.from(map.values()).sort(
@@ -2259,9 +2754,13 @@ function applyServerSyncData(data: any): void {
 
   if (Array.isArray(data.expenses)) {
     const localExpenses = getAllRawExpenses();
+    const pendingExp = outbox.expenses || [];
     const map = new Map<string, InspectorExpense>();
-    for (const e of localExpenses) map.set(e.id, { ...e, unit: e.unit || 'SP' });
+    if (!isAuthoritative) {
+      for (const e of localExpenses) map.set(e.id, { ...e, unit: e.unit || 'SP' });
+    }
     for (const e of data.expenses) map.set(e.id, { ...e, unit: e.unit || 'SP' });
+    for (const e of pendingExp) map.set(e.id, { ...e, unit: e.unit || 'SP' });
     const merged = Array.from(map.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -2283,10 +2782,21 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.clients)) {
+    const deletedCliSet = new Set([...deleted.clients, ...(outbox.deletedClientIds || []).map(String)]);
     const localClients = getAllRawClients();
+    const pendingCli = outbox.clients || [];
     const map = new Map<string, SystemClient>();
-    for (const c of localClients) map.set(c.id, { ...c, unit: c.unit || 'SP' });
-    for (const c of data.clients) map.set(c.id, { ...c, unit: c.unit || 'SP' });
+    if (!isAuthoritative && !outbox.replaceClients) {
+      for (const c of localClients) {
+        if (c && !deletedCliSet.has(String(c.id))) map.set(c.id, { ...c, unit: c.unit || 'SP' });
+      }
+    }
+    for (const c of data.clients) {
+      if (c && !deletedCliSet.has(String(c.id))) map.set(c.id, { ...c, unit: c.unit || 'SP' });
+    }
+    for (const c of pendingCli) {
+      if (c && !deletedCliSet.has(String(c.id))) map.set(c.id, { ...c, unit: c.unit || 'SP' });
+    }
     const merged = Array.from(map.values());
     const prevCount = memoryClients ? memoryClients.length : 0;
     memoryClients = merged;
@@ -2306,10 +2816,21 @@ function applyServerSyncData(data: any): void {
   }
 
   if (Array.isArray(data.orders)) {
+    const deletedOrdSet = new Set([...deleted.orders, ...(outbox.deletedOrderIds || []).map(String)]);
     const localOrders = getAllRawServiceOrders();
+    const pendingOrd = outbox.orders || [];
     const map = new Map<string, ServiceOrder>();
-    for (const o of localOrders) map.set(o.id, { ...o, unit: o.unit || 'SP' });
-    for (const o of data.orders) map.set(o.id, { ...o, unit: o.unit || 'SP' });
+    if (!isAuthoritative && !outbox.replaceOrders) {
+      for (const o of localOrders) {
+        if (o && !deletedOrdSet.has(String(o.id))) map.set(o.id, { ...o, unit: o.unit || 'SP' });
+      }
+    }
+    for (const o of data.orders) {
+      if (o && !deletedOrdSet.has(String(o.id))) map.set(o.id, { ...o, unit: o.unit || 'SP' });
+    }
+    for (const o of pendingOrd) {
+      if (o && !deletedOrdSet.has(String(o.id))) map.set(o.id, { ...o, unit: o.unit || 'SP' });
+    }
     const merged = Array.from(map.values());
     const prevCount = memoryOrders ? memoryOrders.length : 0;
     memoryOrders = merged;
@@ -2333,24 +2854,57 @@ function applyServerSyncData(data: any): void {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_KEY) window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
-    if (e.key === RESPONSES_STORAGE_KEY) window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
-    if (e.key === EXPENSES_STORAGE_KEY) window.dispatchEvent(new Event(EXPENSES_CHANGE_EVENT));
-    if (e.key === CLIENTS_STORAGE_KEY) window.dispatchEvent(new Event(CLIENTS_CHANGE_EVENT));
-    if (e.key === ORDERS_STORAGE_KEY) window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
-    if (e.key === USERS_STORAGE_KEY) window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
+    if (e.key === RESPONSES_STORAGE_KEY) {
+      memoryResponses = null;
+      window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
+    }
+    if (e.key === EXPENSES_STORAGE_KEY) {
+      memoryExpenses = null;
+      window.dispatchEvent(new Event(EXPENSES_CHANGE_EVENT));
+    }
+    if (e.key === CLIENTS_STORAGE_KEY) {
+      memoryClients = null;
+      window.dispatchEvent(new Event(CLIENTS_CHANGE_EVENT));
+    }
+    if (e.key === ORDERS_STORAGE_KEY) {
+      memoryOrders = null;
+      window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
+    }
+    if (e.key === USERS_STORAGE_KEY) {
+      memoryUsers = null;
+      window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
+    }
+    if (e.key === OUTBOX_STORAGE_KEY) {
+      window.dispatchEvent(new Event(OUTBOX_CHANGE_EVENT));
+    }
   });
 
-  // Hidratação assíncrona inicial a partir do IndexedDB (suporte a fotos e laudos pesados)
+  // Hidratação assíncrona inicial a partir do IndexedDB (suporte a outbox offline, fotos e laudos pesados)
   (async () => {
     try {
-      const [idbResp, idbExp, idbOrd, idbCli] = await Promise.all([
+      const [idbForms, idbOutbox, idbResp, idbExp, idbOrd, idbCli] = await Promise.all([
+        idbGet<InspectionForm[]>(STORAGE_KEY),
+        idbGet<SyncPayload>(OUTBOX_STORAGE_KEY),
         idbGet<FormResponse[]>(RESPONSES_STORAGE_KEY),
         idbGet<InspectorExpense[]>(EXPENSES_STORAGE_KEY),
         idbGet<ServiceOrder[]>(ORDERS_STORAGE_KEY),
         idbGet<SystemClient[]>(CLIENTS_STORAGE_KEY),
       ]);
+      if (idbOutbox && hasOutboxEntries(idbOutbox)) {
+        const mergedOutbox = mergeOutboxPayloads(idbOutbox, loadOutbox());
+        saveOutbox(mergedOutbox);
+      }
+      if (Array.isArray(idbForms) && idbForms.length > 0) {
+        const currentRaw = getAllRawForms();
+        const formMap = new Map<string, InspectionForm>();
+        for (const f of currentRaw) if (f) formMap.set(f.id, f);
+        for (const f of idbForms) if (f) formMap.set(f.id, f);
+        const mergedForms = ensureBuiltInForms(Array.from(formMap.values()));
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedForms)); } catch {}
+        window.dispatchEvent(new Event(FORMS_CHANGE_EVENT));
+      }
       if (Array.isArray(idbResp) && idbResp.length > 0) {
-        const local = getFormResponses();
+        const local = getAllRawFormResponses();
         const map = new Map<string, FormResponse>();
         for (const r of local) if (r && r.id !== 'resp_default_001') map.set(r.id, r);
         for (const r of idbResp) if (r && r.id !== 'resp_default_001') map.set(r.id, r);
@@ -2360,7 +2914,7 @@ if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
       }
       if (Array.isArray(idbExp) && idbExp.length > 0) {
-        const local = getExpenses();
+        const local = getAllRawExpenses();
         const map = new Map<string, InspectorExpense>();
         for (const e of local) map.set(e.id, e);
         for (const e of idbExp) map.set(e.id, e);
@@ -2368,7 +2922,7 @@ if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event(EXPENSES_CHANGE_EVENT));
       }
       if (Array.isArray(idbOrd) && idbOrd.length > 0) {
-        const local = getServiceOrders();
+        const local = getAllRawServiceOrders();
         const map = new Map<string, ServiceOrder>();
         for (const o of local) map.set(o.id, o);
         for (const o of idbOrd) map.set(o.id, o);
@@ -2376,7 +2930,7 @@ if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event(ORDERS_CHANGE_EVENT));
       }
       if (Array.isArray(idbCli) && idbCli.length > 0) {
-        const local = getClients();
+        const local = getAllRawClients();
         const map = new Map<string, SystemClient>();
         for (const c of local) map.set(c.id, c);
         for (const c of idbCli) map.set(c.id, c);
@@ -2396,22 +2950,22 @@ if (typeof window !== 'undefined') {
     supabase
       .channel('da-realtime-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'forms' }, () => {
-        syncFromSupabase();
+        syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'service_orders' }, () => {
-        syncFromSupabase();
+        syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'form_responses' }, () => {
-        syncFromSupabase();
+        syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, () => {
-        syncFromSupabase();
+        syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, () => {
-        syncFromSupabase();
+        syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-        syncFromSupabase();
+        syncFromServer();
       })
       .subscribe();
   } catch {
@@ -2427,8 +2981,8 @@ if (typeof window !== 'undefined') {
     syncFromServer();
   });
 
-  // Polling automático a cada 3 segundos (garante comunicação contínua Web <-> APK)
-  setInterval(() => { syncFromServer(); }, 3000);
+  // Polling automático a cada 5 segundos (sem sobreposição via mutex ativo, Web <-> APK)
+  setInterval(() => { syncFromServer(); }, 5000);
 }
 
 export function newFormField(type: FieldType = 'text'): FormField {

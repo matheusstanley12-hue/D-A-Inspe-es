@@ -3,7 +3,7 @@ import { Folder, FileText, Download, Calendar as CalendarIcon, ChevronRight, Arr
 import toast from 'react-hot-toast';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { addSystemPDFHeader } from './utils/pdfHeader';
+import { addSystemPDFHeader, saveOrDownloadPDF } from './utils/pdfHeader';
 import { downloadCsv } from './utils/csv';
 import { 
   getClients, CLIENTS_CHANGE_EVENT, type SystemClient,
@@ -166,7 +166,7 @@ export default function BoletimView() {
           headStyles: { fillColor: [0, 102, 204] }
         });
 
-        doc.save(`Boletim_${selectedCompany}_${selectedMonth}_${new Date().getTime()}.pdf`);
+        await saveOrDownloadPDF(doc, `Boletim_${selectedCompany}_${selectedMonth}_${new Date().getTime()}.pdf`);
         toast.success('Boletim gerado em PDF com sucesso!');
       }
     } catch (e: any) {

@@ -3,10 +3,10 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer,
   Line, ComposedChart 
 } from 'recharts';
-import { FileText, DollarSign, Activity, Users, Download, Calendar } from 'react-feather';
+import { FileText, DollarSign, Activity, Users, Download, Calendar, PlusCircle, FilePlus, MapPin } from 'react-feather';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { addSystemPDFHeader } from './utils/pdfHeader';
+import { addSystemPDFHeader, saveOrDownloadPDF } from './utils/pdfHeader';
 import toast from 'react-hot-toast';
 import { 
   getServiceOrders, ORDERS_CHANGE_EVENT, type ServiceOrder,
@@ -174,7 +174,7 @@ export default function DashboardView({ onNavigate }: { onNavigate?: (menu: stri
         });
       }
 
-      doc.save(`Relatorio_Gerencial_Indicadores_${Date.now()}.pdf`);
+      await saveOrDownloadPDF(doc, `Relatorio_Gerencial_Indicadores_${Date.now()}.pdf`);
       toast.success('Relatório Gerencial exportado com sucesso!');
     } catch (err: any) {
       console.error(err);
@@ -207,6 +207,81 @@ export default function DashboardView({ onNavigate }: { onNavigate?: (menu: stri
         >
           <Download size={14} /> {isExporting ? 'Exportando...' : 'Exportar PDF'}
         </button>
+      </div>
+
+      {/* Ações Rápidas do Gestor — Navegação Direta em 1 Clique */}
+      <div className="mb-6 bg-gradient-to-r from-[#071d3d] via-[#0c2b59] to-[#0066cc] rounded-2xl p-4 sm:p-5 text-white shadow-md">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-widest text-blue-200 block">
+              Atalhos do Gestor
+            </span>
+            <h2 className="text-sm sm:text-base font-extrabold text-white">
+              O que você deseja fazer agora?
+            </h2>
+          </div>
+          <span className="text-[11px] text-blue-100 font-semibold">
+            Sincronização em tempo real com o app dos inspetores
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate?.('Ordens')}
+            className="flex items-center gap-2.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl px-3.5 py-2.5 text-left transition-all cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-blue-500/40 flex items-center justify-center shrink-0">
+              <PlusCircle size={16} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold block truncate">Ordens de Serviço</span>
+              <span className="text-[10px] text-blue-100 block truncate">Criar ou acompanhar O.S.</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate?.('Formularios')}
+            className="flex items-center gap-2.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl px-3.5 py-2.5 text-left transition-all cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/40 flex items-center justify-center shrink-0">
+              <FilePlus size={16} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold block truncate">Formulários</span>
+              <span className="text-[10px] text-blue-100 block truncate">Criar checklists para o APK</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate?.('CalendarioOperacao')}
+            className="flex items-center gap-2.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl px-3.5 py-2.5 text-left transition-all cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/40 flex items-center justify-center shrink-0">
+              <Calendar size={16} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold block truncate">Calendário</span>
+              <span className="text-[10px] text-blue-100 block truncate">Agendar visitas e clientes</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate?.('Inspetores')}
+            className="flex items-center gap-2.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl px-3.5 py-2.5 text-left transition-all cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-amber-500/40 flex items-center justify-center shrink-0">
+              <MapPin size={16} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold block truncate">Equipe & GPS</span>
+              <span className="text-[10px] text-blue-100 block truncate">Rotas e despesas em campo</span>
+            </div>
+          </button>
+        </div>
       </div>
 
       {/* Resumo Executivo (Cards) */}

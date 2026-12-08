@@ -15,8 +15,9 @@ import {
 import { format } from 'date-fns';
 import { formatSafeDate } from './utils/formatDate';
 import { generateCorporateFormResponsePDF } from './utils/pdfHeader';
+import { detectNativeApk, resolveInspectorGender } from './utils/platform';
+import { InspectorAvatarGuide } from './components/InspectorAvatarGuide';
 import toast from 'react-hot-toast';
-import logoUrl from './assets/logo.jpg';
 import logoTightUrl from './assets/logo-tight.png';
 import type { InspectionForm, FormResponse, InspectorExpense, ExpenseCategory, SystemClient, ServiceOrder } from './stores/formulariosStore';
 import { 
@@ -32,7 +33,9 @@ import {
   pushSyncToServer,
   syncFromServer,
   getSyncServerUrl,
-  setSyncServerUrl
+  setSyncServerUrl,
+  getPendingSyncCount,
+  OUTBOX_CHANGE_EVENT
 } from './stores/formulariosStore';
 
 let inspectorIdCounter = 0;
@@ -367,8 +370,19 @@ function SignaturePadBox({
   );
 }
 
-export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: () => void; userEmail?: string }) {
+export default function InspectorMobileApp({
+  onLogout,
+  userEmail,
+  disableOnboarding = false,
+}: {
+  onLogout: () => void;
+  userEmail?: string;
+  disableOnboarding?: boolean;
+}) {
   const displayUserName = formatUserName(userEmail);
+  const isApkEnvironment = detectNativeApk();
+  const registeredInspector = userEmail ? findSystemUserByEmail(userEmail) : undefined;
+  const avatarGender = resolveInspectorGender(displayUserName, registeredInspector?.gender);
   const [activeTab, setActiveTab] = useState<'rota' | 'gastos' | 'formularios' | 'preenchidos'>('rota');
   const [activeFormId, setActiveFormId] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
@@ -376,6 +390,21 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
   const [showServerModal, setShowServerModal] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState<string>(() => getSyncServerUrl());
   const [isTestingServer, setIsTestingServer] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getPendingSyncCount());
+
+  useEffect(() => {
+    const updateConn = () => setIsOnline(navigator.onLine);
+    const updateOutbox = () => setPendingSyncCount(getPendingSyncCount());
+    window.addEventListener('online', updateConn);
+    window.addEventListener('offline', updateConn);
+    window.addEventListener(OUTBOX_CHANGE_EVENT, updateOutbox);
+    return () => {
+      window.removeEventListener('online', updateConn);
+      window.removeEventListener('offline', updateConn);
+      window.removeEventListener(OUTBOX_CHANGE_EVENT, updateOutbox);
+    };
+  }, []);
 
   // Estados de Alteração de Senha do Inspetor
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
@@ -465,6 +494,17 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
     }
   });
 
+  const activeTripTrailRef = useRef<[number, number][]>(activeTripTrail);
+  const activeTripKmRef = useRef<number>(activeTripKm);
+
+  useEffect(() => {
+    activeTripTrailRef.current = activeTripTrail;
+  }, [activeTripTrail]);
+
+  useEffect(() => {
+    activeTripKmRef.current = activeTripKm;
+  }, [activeTripKm]);
+
   // WatchPosition contínuo: acumula rota real em campo e calcula distância real percorrida
   useEffect(() => {
     if (!activeTrackingOrderId) return;
@@ -473,29 +513,32 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const newCoord: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-        setActiveTripTrail(prev => {
-          if (prev.length === 0) {
-            const updated = [newCoord];
-            try { localStorage.setItem('da_active_trip_trail', JSON.stringify(updated)); } catch {}
-            return updated;
-          }
+        const prev = activeTripTrailRef.current;
 
-          const last = prev[prev.length - 1];
-          const deltaKm = calculateHaversineKm(last[0], last[1], newCoord[0], newCoord[1]);
+        if (prev.length === 0) {
+          const updated = [newCoord];
+          activeTripTrailRef.current = updated;
+          setActiveTripTrail(updated);
+          try { localStorage.setItem('da_active_trip_trail', JSON.stringify(updated)); } catch {}
+          return;
+        }
 
-          // Filtra ruído estacionário: apenas registra se deslocamento >= 6 metros
-          if (deltaKm >= 0.006) {
-            const updatedTrail = [...prev, newCoord];
-            setActiveTripKm(prevKm => {
-              const newKm = Math.round((prevKm + deltaKm) * 100) / 100;
-              try { localStorage.setItem('da_active_trip_km', newKm.toString()); } catch {}
-              return newKm;
-            });
-            try { localStorage.setItem('da_active_trip_trail', JSON.stringify(updatedTrail)); } catch {}
-            return updatedTrail;
-          }
-          return prev;
-        });
+        const last = prev[prev.length - 1];
+        const deltaKm = calculateHaversineKm(last[0], last[1], newCoord[0], newCoord[1]);
+
+        // Filtra ruído estacionário: apenas registra se deslocamento >= 6 metros
+        if (deltaKm >= 0.006) {
+          const updatedTrail = [...prev, newCoord];
+          const newKm = Math.round((activeTripKmRef.current + deltaKm) * 100) / 100;
+          activeTripTrailRef.current = updatedTrail;
+          activeTripKmRef.current = newKm;
+          setActiveTripTrail(updatedTrail);
+          setActiveTripKm(newKm);
+          try {
+            localStorage.setItem('da_active_trip_trail', JSON.stringify(updatedTrail));
+            localStorage.setItem('da_active_trip_km', newKm.toString());
+          } catch {}
+        }
       },
       (err) => console.warn('Acompanhamento de GPS da demanda:', err),
       { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 }
@@ -539,9 +582,11 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
   const [osNotes, setOsNotes] = useState<string>('');
   const [osPhotos, setOsPhotos] = useState<{ type: 'photo' | 'video' | 'file'; name: string; url: string }[]>([]);
 
-  // Onboarding / Instruções de Primeiro Acesso do Inspetor
-  const ONBOARDING_STORAGE_KEY = 'da_inspector_onboarding_v1';
+  // Onboarding / Instruções de Primeiro Acesso do Inspetor (EXCLUSIVO no APK Android, nunca na Gestão/Web)
+  const onboardingUserKey = (userEmail || 'default').trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const ONBOARDING_STORAGE_KEY = `da_inspector_onboarding_v2_${onboardingUserKey}`;
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    if (disableOnboarding || !isApkEnvironment) return false;
     try {
       return localStorage.getItem(ONBOARDING_STORAGE_KEY) !== 'completed';
     } catch {
@@ -749,13 +794,17 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             const compressed = canvas.toDataURL('image/jpeg', 0.78);
             setOsPhotos(prev => [...prev, { type: 'photo', name: file.name, url: compressed }]);
+            toast.success('Foto adicionada à Ordem de Serviço!');
           }
+        };
+        img.onerror = () => {
+          toast.error(`Não foi possível carregar a imagem "${file.name}".`);
         };
         img.src = reader.result as string;
       };
+      reader.onerror = () => toast.error(`Erro ao ler "${file.name}".`);
       reader.readAsDataURL(file);
     });
-    toast.success('Foto adicionada à Ordem de Serviço!');
     e.target.value = '';
   };
 
@@ -789,14 +838,25 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
     const existingOrder = activeFormId && activeFormId !== 'new_os'
       ? ordersList.find(o => o.id === activeFormId)
       : undefined;
+    const matchedClient = clientsList.find(
+      c => (c.companyName || '').trim().toLowerCase() === osClientName.trim().toLowerCase()
+    );
+    const activeUnitVal = getActiveUnit();
+    const resolvedOsUnit =
+      existingOrder?.unit && existingOrder.unit !== 'TODAS'
+        ? existingOrder.unit
+        : matchedClient?.unit && matchedClient.unit !== 'TODAS'
+        ? matchedClient.unit
+        : (activeUnitVal === 'TODAS' ? 'SP' : activeUnitVal);
 
     const newResponse: FormResponse = {
       id: responseId,
       formId: `os_rota_${activeFormId || 'campo'}`,
       formName: `Ordem de Serviço (${osType}) - ${osClientName.trim()}`,
       category: osType || 'Diligenciamento',
-      unit: existingOrder?.unit || getActiveUnit(),
+      unit: resolvedOsUnit,
       inspectorName: displayUserName,
+      inspectorEmail: userEmail,
       inspectorSignature: inspectorSignature,
       submittedAt: new Date().toISOString(),
       answers: {
@@ -834,7 +894,7 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
       inspector: displayUserName,
       inspectorEmail: userEmail,
       type: osType,
-      unit: existingOrder?.unit || getActiveUnit(),
+      unit: resolvedOsUnit,
       status: 'Concluída',
       date: existingOrder?.date || format(new Date(), 'yyyy-MM-dd'),
       StartTime: existingOrder?.StartTime || format(new Date(), 'HH:mm'),
@@ -886,12 +946,14 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
       return;
     }
     const categoryLabel = gastoCategory === 'combustivel' ? 'Combustível' : gastoCategory === 'alimentacao' ? 'Alimentação' : 'Hotel';
+    const currentUnit = getActiveUnit();
     const newExp: InspectorExpense = {
       id: createInspectorId('exp'),
       category: gastoCategory,
       valor: val,
       description: gastoDescription.trim() || `Despesa de ${categoryLabel}`,
       inspectorName: displayUserName,
+      unit: currentUnit === 'TODAS' ? 'SP' : currentUnit,
       createdAt: new Date().toISOString(),
       receipt: true,
       receiptUrl: gastoReceiptUrl || undefined,
@@ -993,12 +1055,17 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                 ...prev,
                 [fieldId]: [...(prev[fieldId] || []), { type: 'photo', name: file.name, url: compressedDataUrl }]
               }));
+              toast.success('Foto anexada!');
             }
+          };
+          img.onerror = () => {
+            toast.error(`Não foi possível processar a imagem "${file.name}".`);
           };
           img.src = reader.result as string;
         };
+        reader.onerror = () => toast.error(`Erro ao ler "${file.name}".`);
         reader.readAsDataURL(file);
-      } else if (file.size <= 2 * 1024 * 1024) {
+      } else if (file.size <= 5 * 1024 * 1024) {
         const reader = new FileReader();
         reader.onload = () => {
           const dataUrl = typeof reader.result === 'string' ? reader.result : '';
@@ -1007,29 +1074,47 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
             ...prev,
             [fieldId]: [...(prev[fieldId] || []), { type, name: file.name, url: dataUrl }]
           }));
+          toast.success(`${type === 'video' ? 'Vídeo' : 'Arquivo'} anexado!`);
         };
+        reader.onerror = () => toast.error(`Erro ao ler "${file.name}".`);
         reader.readAsDataURL(file);
       } else {
-        const url = URL.createObjectURL(file);
-        setFormAttachments(prev => ({
-          ...prev,
-          [fieldId]: [...(prev[fieldId] || []), { type, name: file.name, url }]
-        }));
+        toast.error(`O arquivo "${file.name}" excede 5 MB para sincronização. Comprima ou selecione um menor.`);
       }
     });
-    toast.success(`${type === 'photo' ? 'Foto' : type === 'video' ? 'Vídeo' : 'Arquivo'} anexado!`);
     e.target.value = '';
   };
 
-  // Captura pela Lente D&A (botão central de câmera com carimbo técnico D&A)
+  // Captura pela Lente D&A (botão central de câmera com carimbo técnico D&A + GPS real)
   const handleLenteCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const getQuickGps = (): Promise<string> => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        return Promise.resolve('');
+      }
+      return new Promise(resolve => {
+        const timer = setTimeout(() => resolve(''), 1200);
+        navigator.geolocation.getCurrentPosition(
+          pos => {
+            clearTimeout(timer);
+            resolve(`Lat: ${pos.coords.latitude.toFixed(5)}, Lon: ${pos.coords.longitude.toFixed(5)}`);
+          },
+          () => {
+            clearTimeout(timer);
+            resolve('');
+          },
+          { enableHighAccuracy: true, timeout: 1100, maximumAge: 60000 }
+        );
+      });
+    };
+
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
+        const gpsCoordText = await getQuickGps();
         const maxW = 800;
         const scale = img.width > maxW ? maxW / img.width : 1;
         const canvas = document.createElement('canvas');
@@ -1053,7 +1138,11 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
         const fontSizeSub = Math.max(10, Math.round(barH * 0.27));
         ctx.fillStyle = '#ffffff';
         ctx.font = `bold ${fontSizeTitle}px Arial, sans-serif`;
-        ctx.fillText(`D&A INSPEÇÕES • LENTE D&A (GPS VERIFICADO)`, 12, canvas.height - barH + fontSizeTitle + 6);
+        ctx.fillText(
+          gpsCoordText ? `D&A INSPEÇÕES • ${gpsCoordText}` : `D&A INSPEÇÕES • LENTE D&A`,
+          12,
+          canvas.height - barH + fontSizeTitle + 6
+        );
 
         ctx.fillStyle = '#bae6fd';
         ctx.font = `${fontSizeSub}px Arial, sans-serif`;
@@ -1087,21 +1176,24 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
         }
 
         // Caso contrário, gera um Registro Fotográfico Rápido Lente D&A na aba Preenchidos
+        const currentUnit = getActiveUnit();
         const quickResp: FormResponse = {
           id: createInspectorId('resp_lente'),
           formId: 'lente_da_evidencia',
           formName: `Evidência Fotográfica Lente D&A (${format(new Date(), 'dd/MM HH:mm')})`,
           category: 'Lente D&A • Campo',
+          unit: currentUnit === 'TODAS' ? 'SP' : currentUnit,
           inspectorName: displayUserName,
+          inspectorEmail: userEmail,
           inspectorSignature: generateRubricDataUrl(displayUserName),
           submittedAt: new Date().toISOString(),
           answers: {
-            local_evidencia: 'Registro Rápido em Campo (GPS Ativo)',
+            local_evidencia: gpsCoordText || 'Registro Rápido em Campo',
             horario_captura: format(new Date(), 'dd/MM/yyyy HH:mm:ss'),
             status_evidencia: 'Conforme / Registrado com Carimbo Oficial D&A',
           },
           fieldsSnapshot: [
-            { id: 'local_evidencia', type: 'text', label: 'Origem do Registro', required: true, options: [] },
+            { id: 'local_evidencia', type: 'text', label: 'Origem / GPS do Registro', required: true, options: [] },
             { id: 'horario_captura', type: 'text', label: 'Data e Hora da Captura', required: true, options: [] },
             { id: 'status_evidencia', type: 'text', label: 'Status da Evidência', required: true, options: [] },
             { id: 'foto_lente', type: 'photo', label: 'Fotografia Carimbada Lente D&A', required: true, options: [] },
@@ -1114,8 +1206,10 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
         setActiveTab('preenchidos');
         toast.success('Foto carimbada pela Lente D&A e salva em Preenchidos (pronta para PDF)!');
       };
+      img.onerror = () => toast.error('Não foi possível processar a foto capturada.');
       img.src = reader.result as string;
     };
+    reader.onerror = () => toast.error('Erro ao ler a imagem capturada.');
     reader.readAsDataURL(file);
     e.target.value = '';
   };
@@ -1174,13 +1268,20 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
       atts.forEach(a => allAttachments.push({ fieldId: fId, ...a }));
     });
 
+    const activeUnitVal = getActiveUnit();
+    const resolvedRespUnit =
+      activeFillingForm.unit && activeFillingForm.unit !== 'TODAS'
+        ? activeFillingForm.unit
+        : (activeUnitVal === 'TODAS' ? 'SP' : activeUnitVal);
+
     const newResponse: FormResponse = {
       id: createInspectorId('resp'),
       formId: activeFillingForm.id,
       formName: activeFillingForm.name,
       category: activeFillingForm.category || 'Geral',
-      unit: activeFillingForm.unit || getActiveUnit(),
+      unit: resolvedRespUnit,
       inspectorName: displayUserName,
+      inspectorEmail: userEmail,
       inspectorSignature: inspectorSignature,
       submittedAt: new Date().toISOString(),
       answers: formAnswers,
@@ -1220,9 +1321,31 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                   <span className="text-blue-200 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
                     D&A Inspeções
                   </span>
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 whitespace-nowrap shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-                    Online
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border whitespace-nowrap shrink-0 ${
+                      !isOnline
+                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/30'
+                        : pendingSyncCount > 0
+                        ? 'bg-sky-500/20 text-sky-200 border-sky-400/30'
+                        : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full inline-block ${
+                        !isOnline
+                          ? 'bg-amber-400'
+                          : pendingSyncCount > 0
+                          ? 'bg-sky-400 animate-pulse'
+                          : 'bg-emerald-400'
+                      }`}
+                    />
+                    {!isOnline
+                      ? pendingSyncCount > 0
+                        ? `Offline (${pendingSyncCount} na fila)`
+                        : 'Offline (local)'
+                      : pendingSyncCount > 0
+                      ? `Sincronizando (${pendingSyncCount})`
+                      : 'Sincronizado'}
                   </span>
                 </div>
                 <h1 className="text-base sm:text-xl font-extrabold truncate leading-tight mt-0.5">
@@ -1232,17 +1355,19 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setOnboardingStep(0);
-                  setShowOnboarding(true);
-                }}
-                className="w-9 h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
-                title="Instruções de Uso do Aplicativo"
-              >
-                <HelpCircle size={16} />
-              </button>
+              {isApkEnvironment && !disableOnboarding && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnboardingStep(0);
+                    setShowOnboarding(true);
+                  }}
+                  className="w-9 h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
+                  title="Instruções de Uso do Aplicativo"
+                >
+                  <HelpCircle size={16} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1902,6 +2027,54 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                 </div>
                 <ChevronRight size={18} className="text-white/80" />
               </button>
+
+              {/* Atalhos Rápidos de Campo para Uso Intuitivo */}
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('formularios');
+                    setActiveFillingForm(null);
+                  }}
+                  className="bg-white hover:bg-blue-50/70 border border-slate-200 rounded-2xl p-3 text-left transition-all shadow-2xs cursor-pointer"
+                >
+                  <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-1.5">
+                    <Folder size={15} />
+                  </div>
+                  <p className="text-[11px] font-black text-slate-900 leading-tight">Formulários</p>
+                  <p className="text-[10px] text-slate-500 font-semibold">{publishedForms.length} disponíveis</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('preenchidos');
+                    setActiveFillingForm(null);
+                  }}
+                  className="bg-white hover:bg-emerald-50/70 border border-slate-200 rounded-2xl p-3 text-left transition-all shadow-2xs cursor-pointer"
+                >
+                  <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-1.5">
+                    <Download size={15} />
+                  </div>
+                  <p className="text-[11px] font-black text-slate-900 leading-tight">Laudos PDF</p>
+                  <p className="text-[10px] text-slate-500 font-semibold">{filledResponses.length} enviados</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('gastos');
+                    setActiveFillingForm(null);
+                  }}
+                  className="bg-white hover:bg-amber-50/70 border border-slate-200 rounded-2xl p-3 text-left transition-all shadow-2xs cursor-pointer"
+                >
+                  <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-1.5">
+                    <DollarSign size={15} />
+                  </div>
+                  <p className="text-[11px] font-black text-slate-900 leading-tight">Despesas</p>
+                  <p className="text-[10px] text-slate-500 font-semibold">{gastos.length} lançadas</p>
+                </button>
+              </div>
 
               {/* CARD DE RASTREAMENTO GPS EM TEMPO REAL DA DEMANDA ATIVA */}
               {activeTrackingOrderId && (
@@ -2639,373 +2812,15 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
           </button>
         </div>
 
-        {/* MODAL INTERATIVO DE PRIMEIRO ACESSO / GUIA COMPLETO DO INSPETOR */}
-        {showOnboarding && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-5 animate-[fadeIn_0.2s_ease-out]">
-            <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-100">
-              
-              {/* Cabeçalho do Guia com Progresso */}
-              <div className="bg-gradient-to-r from-[#071d3d] via-[#0b2b59] to-[#0055b3] text-white p-5 relative">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="bg-white p-1 rounded-xl shadow-sm">
-                      <img src={logoUrl} alt="D&A" className="w-7 h-7 object-contain" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-extrabold uppercase tracking-widest text-blue-200 block">
-                        Guia de Primeiro Acesso
-                      </span>
-                      <h3 className="text-sm font-black leading-tight">
-                        Manual do Inspetor D&A
-                      </h3>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleFinishOnboarding()}
-                    className="text-[11px] font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-full text-white/90 transition-colors cursor-pointer"
-                  >
-                    Pular
-                  </button>
-                </div>
-
-                {/* Barra de Progresso em 6 etapas */}
-                <div className="grid grid-cols-6 gap-1.5 mt-2">
-                  {[0, 1, 2, 3, 4, 5].map((idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setOnboardingStep(idx)}
-                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                        idx === onboardingStep
-                          ? 'bg-emerald-400 scale-y-125'
-                          : idx < onboardingStep
-                          ? 'bg-blue-300'
-                          : 'bg-white/25'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <div className="flex justify-between items-center mt-1.5 text-[10px] text-blue-200 font-bold">
-                  <span>Passo {onboardingStep + 1} de 6</span>
-                  <span>
-                    {onboardingStep === 0 && 'Visão Geral'}
-                    {onboardingStep === 1 && '1. Aba Inspeções'}
-                    {onboardingStep === 2 && '2. Aba Formulários'}
-                    {onboardingStep === 3 && '3. Lente D&A (Câmera)'}
-                    {onboardingStep === 4 && '4. Aba Preenchidos (PDF)'}
-                    {onboardingStep === 5 && '5. Aba Gastos'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Corpo do Slide Atual */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                {/* SLIDE 0: BOAS-VINDAS E VISÃO GERAL */}
-                {onboardingStep === 0 && (
-                  <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
-                    <div className="bg-blue-50 border border-blue-100 rounded-2xl p-4 text-center">
-                      <span className="inline-block bg-blue-600 text-white text-[10px] font-extrabold uppercase px-3 py-1 rounded-full mb-2">
-                        Bem-vindo à Equipe de Campo
-                      </span>
-                      <h2 className="text-lg font-black text-slate-900">
-                        Olá, {displayUserName}! 👋
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        Este aplicativo foi desenvolvido exclusivamente para suas <strong>inspeções de campo</strong>. Tudo o que você preenche aqui conversa <strong>em tempo real</strong> com o sistema da gestão.
-                      </p>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <p className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
-                        Conheça as 5 funções da barra inferior:
-                      </p>
-
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                          <MapPin size={18} />
-                        </div>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">1. Inspeções</p>
-                          <p className="text-slate-500 text-[11px]">Sua agenda do dia, check-in GPS e Ordem de Serviço.</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                          <Folder size={18} />
-                        </div>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">2. Formulários</p>
-                          <p className="text-slate-500 text-[11px]">Checklists técnicos publicados pelo gestor para preencher.</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
-                          <Camera size={18} />
-                        </div>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">3. Lente D&A</p>
-                          <p className="text-slate-500 text-[11px]">Câmera rápida com carimbo automático de GPS e horário.</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                          <Download size={18} />
-                        </div>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">4. Preenchidos</p>
-                          <p className="text-slate-500 text-[11px]">Reveja seus formulários enviados e baixe o PDF corporativo.</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                          <DollarSign size={18} />
-                        </div>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">5. Gastos</p>
-                          <p className="text-slate-500 text-[11px]">Lance despesas de Combustível, Alimentação e Hotel com foto.</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* SLIDE 1: ABA INSPEÇÕES */}
-                {onboardingStep === 1 && (
-                  <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
-                    <div className="flex items-center gap-3 bg-blue-50 p-3.5 rounded-2xl border border-blue-100">
-                      <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                        <MapPin size={24} />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-blue-600 uppercase">1ª Aba do Menu</span>
-                        <h3 className="text-base font-black text-slate-900">Como usar a aba Inspeções</h3>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Na aba <strong>Inspeções</strong> você acompanha sua rota diária e os clientes programados pelo gestor:
-                    </p>
-
-                    <div className="space-y-3">
-                      <div className="p-3 rounded-xl border border-slate-200 bg-white flex items-start gap-3">
-                        <span className="w-6 h-6 rounded-full bg-blue-600 text-white font-black text-xs flex items-center justify-center shrink-0 mt-0.5">1</span>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">Iniciar Inspeção (GPS)</p>
-                          <p className="text-slate-500 mt-0.5">
-                            Ao chegar no cliente, toque no botão azul <strong>"Iniciar Inspeção (GPS)"</strong>. Isso gera automaticamente a Ordem de Serviço e avisa o gestor que você iniciou o atendimento.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="p-3 rounded-xl border border-slate-200 bg-white flex items-start gap-3">
-                        <span className="w-6 h-6 rounded-full bg-blue-600 text-white font-black text-xs flex items-center justify-center shrink-0 mt-0.5">2</span>
-                        <div className="text-xs">
-                          <p className="font-extrabold text-slate-800">Preencher Relatório da Rota</p>
-                          <p className="text-slate-500 mt-0.5">
-                            Em seguida, o botão muda para verde <strong>"Preencher Formulário"</strong>. Toque nele para registrar dados do cliente, peças inspecionadas e observações da visita.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* SLIDE 2: ABA FORMULÁRIOS */}
-                {onboardingStep === 2 && (
-                  <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
-                    <div className="flex items-center gap-3 bg-indigo-50 p-3.5 rounded-2xl border border-indigo-100">
-                      <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                        <Folder size={24} />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-indigo-600 uppercase">2ª Aba do Menu</span>
-                        <h3 className="text-base font-black text-slate-900">Preenchendo Formulários</h3>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Todos os checklists criados pelo Gestor aparecem instantaneamente na aba <strong>Formulários</strong>:
-                    </p>
-
-                    <div className="space-y-2.5 text-xs">
-                      <div className="p-3 rounded-xl border border-slate-200 bg-white">
-                        <p className="font-extrabold text-slate-800">📂 1. Escolha a Pasta / Categoria</p>
-                        <p className="text-slate-500 mt-0.5">
-                          Use os botões no topo (<em>Qualidade & Fabricação</em>, <em>Segurança & Estruturas</em>, etc.) para filtrar e toque no formulário desejado.
-                        </p>
-                      </div>
-
-                      <div className="p-3 rounded-xl border border-slate-200 bg-white">
-                        <p className="font-extrabold text-slate-800">✍️ 2. Responda todos os itens obrigatórios (*)</p>
-                        <p className="text-slate-500 mt-0.5">
-                          Preencha textos, números, datas e marque opções de conformidade (<em>Conforme</em>, <em>Não Conforme</em>, <em>Aprovado</em>).
-                        </p>
-                      </div>
-
-                      <div className="p-3 rounded-xl border border-slate-200 bg-white">
-                        <p className="font-extrabold text-slate-800">📸 3. Anexe Fotos, Vídeos e Documentos</p>
-                        <p className="text-slate-500 mt-0.5">
-                          Nos campos de evidência, toque em <strong>Tirar Foto / Galeria</strong>. Ao terminar tudo, toque em <strong>"Finalizar e Enviar Formulário"</strong>.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* SLIDE 3: LENTE D&A */}
-                {onboardingStep === 3 && (
-                  <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
-                    <div className="flex items-center gap-3 bg-sky-50 p-3.5 rounded-2xl border border-sky-100">
-                      <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                        <Camera size={24} />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-blue-600 uppercase">Botão Central</span>
-                        <h3 className="text-base font-black text-slate-900">Câmera Rápida: Lente D&A</h3>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Precisa registrar rapidamente uma evidência em campo? Toque no botão redondo central <strong>Lente D&A</strong>:
-                    </p>
-
-                    <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-2">
-                      <div className="flex items-center justify-between text-[10px] text-emerald-400 font-bold uppercase">
-                        <span>● Carimbo Automático D&A</span>
-                        <span>GPS Ativo</span>
-                      </div>
-                      <p className="text-xs text-slate-200 leading-relaxed">
-                        A <strong>Lente D&A</strong> aciona diretamente a câmera traseira do seu celular e registra a foto com confirmação de horário e localização da inspeção.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* SLIDE 4: ABA PREENCHIDOS E DOWNLOAD DE PDF */}
-                {onboardingStep === 4 && (
-                  <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
-                    <div className="flex items-center gap-3 bg-emerald-50 p-3.5 rounded-2xl border border-emerald-100">
-                      <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                        <Download size={24} />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-emerald-700 uppercase">4ª Aba do Menu</span>
-                        <h3 className="text-base font-black text-slate-900">Aba Preenchidos e PDF Corporativo</h3>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Todos os formulários que você enviou ficam salvos na aba <strong>Preenchidos</strong>:
-                    </p>
-
-                    <div className="space-y-2.5 text-xs">
-                      <div className="p-3 rounded-xl border border-slate-200 bg-white flex items-start gap-3">
-                        <Eye size={18} className="text-blue-600 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-extrabold text-slate-800">Botão "Ver Respostas"</p>
-                          <p className="text-slate-500 mt-0.5">
-                            Abre uma janela para você conferir todas as respostas enviadas e visualizar as fotos anexadas.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 flex items-start gap-3">
-                        <Download size={18} className="text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-extrabold text-slate-800">Botão "Baixar PDF"</p>
-                          <p className="text-slate-600 mt-0.5">
-                            Gera na hora o <strong>Relatório Técnico Corporativo em PDF da D&A Inspeções</strong> completo, com cabeçalho oficial, tabela de respostas, fotos em molduras técnicas e assinatura, pronto para enviar ou compartilhar!
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* SLIDE 5: ABA GASTOS */}
-                {onboardingStep === 5 && (
-                  <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
-                    <div className="flex items-center gap-3 bg-amber-50 p-3.5 rounded-2xl border border-amber-100">
-                      <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-md">
-                        <DollarSign size={24} />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-amber-700 uppercase">5ª Aba do Menu</span>
-                        <h3 className="text-base font-black text-slate-900">Lançamento de Gastos e Reembolso</h3>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Na aba <strong>Gastos</strong> você registra todas as suas despesas de viagem para reembolso imediato:
-                    </p>
-
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
-                        <Truck size={18} className="mx-auto text-amber-600 mb-1" />
-                        <p className="text-[11px] font-extrabold text-amber-900">Combustível</p>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                        <Coffee size={18} className="mx-auto text-emerald-600 mb-1" />
-                        <p className="text-[11px] font-extrabold text-emerald-900">Alimentação</p>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
-                        <Home size={18} className="mx-auto text-indigo-600 mb-1" />
-                        <p className="text-[11px] font-extrabold text-indigo-900">Hotel</p>
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-1.5">
-                      <p className="font-extrabold text-slate-800">Como lançar um gasto:</p>
-                      <p className="text-slate-600">1. Toque no tipo de despesa (<strong>Combustível</strong>, <strong>Alimentação</strong> ou <strong>Hotel</strong>).</p>
-                      <p className="text-slate-600">2. Digite a descrição, o valor em <strong>R$</strong> e tire uma foto da nota fiscal/comprovante.</p>
-                      <p className="text-slate-600">3. Toque em <strong>"Enviar Gasto para o Sistema"</strong>. O gestor recebe na hora!</p>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Rodapé de Navegação do Guia */}
-              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
-                {onboardingStep > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setOnboardingStep(onboardingStep - 1)}
-                    className="px-4 py-2.5 rounded-xl text-xs font-extrabold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition-colors cursor-pointer"
-                  >
-                    Anterior
-                  </button>
-                ) : (
-                  <div />
-                )}
-
-                {onboardingStep < 5 ? (
-                  <button
-                    type="button"
-                    onClick={() => setOnboardingStep(onboardingStep + 1)}
-                    className="px-6 py-2.5 rounded-xl text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-200 transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>Próximo</span>
-                    <ChevronRight size={15} />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleFinishOnboarding('rota')}
-                    className="flex-1 py-3 px-5 rounded-xl text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 shadow-lg shadow-emerald-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <CheckCircle size={16} />
-                    <span>Entendi! Começar a Usar o App</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        {/* MODAL INTERATIVO DE PRIMEIRO ACESSO COM AVATAR MASCULINO / FEMININO (EXCLUSIVO APK) */}
+        <InspectorAvatarGuide
+          isOpen={showOnboarding && isApkEnvironment && !disableOnboarding}
+          step={onboardingStep}
+          displayUserName={displayUserName}
+          gender={avatarGender}
+          onChangeStep={setOnboardingStep}
+          onFinish={handleFinishOnboarding}
+        />
 
         {/* MODAL DE ASSINATURA DIGITAL OBRIGATÓRIA AO FINALIZAR O FORMULÁRIO */}
         {signatureModalTarget !== null && (
@@ -3165,20 +2980,19 @@ export default function InspectorMobileApp({ onLogout, userEmail }: { onLogout: 
                   <button
                     type="button"
                     onClick={async () => {
-                      const defaultIp = 'http://10.10.131.136:5173';
-                      setServerUrlInput(defaultIp);
-                      setSyncServerUrl(defaultIp);
+                      setServerUrlInput('');
+                      setSyncServerUrl('');
                       const ok = await syncFromServer();
                       if (ok) {
-                        toast.success('IP restaurado e conectado com sucesso!');
+                        toast.success('Sincronização configurada exclusivamente via Nuvem (Supabase)!');
                         setShowServerModal(false);
                       } else {
-                        toast.success('Endereço restaurado para o IP padrão (10.10.131.136)!');
+                        toast.success('IP local removido — utilizando sincronização automática via Nuvem.');
                       }
                     }}
                     className="w-full py-2 text-xs font-bold text-slate-500 hover:text-slate-800 text-center cursor-pointer"
                   >
-                    Restaurar IP Padrão da Central
+                    Usar Nuvem Automática (Limpar IP LAN)
                   </button>
                 </div>
               </div>

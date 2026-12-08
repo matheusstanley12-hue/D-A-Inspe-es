@@ -29,7 +29,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
     }
     return 'Indicadores';
   });
-  const [isGestaoExpanded, setIsGestaoExpanded] = useState(false);
+  const [isGestaoExpanded, setIsGestaoExpanded] = useState(true);
   const [isDarkMode, setIsDarkMode] = useState(document.documentElement.classList.contains('dark'));
   const [menuSearch, setMenuSearch] = useState('');
 
@@ -320,7 +320,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
         <header className={`min-h-14 sm:h-16 pt-[env(safe-area-inset-top)] flex items-center justify-between px-3 sm:px-4 shrink-0 shadow-sm z-10 transition-colors duration-300 ${isDarkMode ? 'bg-[#1a1b23] border-b border-gray-800' : 'bg-white border-b border-gray-200'}`}>
           
           {/* Left Side */}
-          <div className="flex items-center min-w-0">
+          <div className="flex items-center min-w-0 flex-1 overflow-hidden">
             <button 
               onClick={() => setIsSidebarOpen(!isSidebarOpen)} 
               className={`p-2 rounded-lg transition-colors mr-2 sm:mr-3 shrink-0 ${isDarkMode ? 'text-gray-300 hover:text-white hover:bg-gray-800' : 'text-gray-600 hover:text-gray-800 bg-gray-50 hover:bg-gray-100'}`}
@@ -332,18 +332,18 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
               <img src={logoUrl} alt="Logo" className="h-7 w-7 sm:h-8 sm:w-8 object-contain" />
             </div>
             
-            <div className="mr-2 sm:mr-6 truncate">
-              <h1 className={`font-extrabold text-sm sm:text-[15px] leading-tight truncate ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>D&A Inspeções</h1>
-              <p className={`hidden sm:block text-[9px] font-bold tracking-widest uppercase mt-0.5 ${isDarkMode ? 'text-gray-400' : 'text-gray-400'}`}>SISTEMA INTELIGENTE DE INSPEÇÕES</p>
+            <div className="mr-2 sm:mr-4 truncate shrink-0">
+              <h1 className={`font-extrabold text-sm sm:text-[15px] leading-tight truncate ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>D&amp;A Inspeções</h1>
+              <p className={`hidden 2xl:block text-[9px] font-bold tracking-widest uppercase mt-0.5 ${isDarkMode ? 'text-gray-400' : 'text-gray-400'}`}>SISTEMA INTELIGENTE DE INSPEÇÕES</p>
             </div>
 
-            <div className={`hidden md:block h-8 w-px mr-4 ${isDarkMode ? 'bg-gray-700' : 'bg-gray-200'}`}></div>
+            <div className={`hidden md:block h-8 w-px mr-3 shrink-0 ${isDarkMode ? 'bg-gray-700' : 'bg-gray-200'}`}></div>
 
             {/* Top Navigation Tabs (Desktop/Tablet) */}
-            <nav className="hidden md:flex items-center space-x-1.5 sm:space-x-2">
+            <nav className="hidden md:flex items-center space-x-1 min-w-0 overflow-hidden">
               <button 
                 onClick={() => selectMenu('Indicadores')}
-                className={`px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold flex items-center transition-all ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center whitespace-nowrap transition-all cursor-pointer ${
                   activeMenu === 'Indicadores' 
                     ? 'bg-[#0066cc] text-white shadow-md' 
                     : isDarkMode 
@@ -351,12 +351,12 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                 }`}
               >
-                <Home size={15} className="mr-1.5 sm:mr-2 shrink-0" /> Início
+                <Home size={14} className="mr-1.5 shrink-0" /> Início
               </button>
 
               <button 
                 onClick={() => selectMenu('Formularios')}
-                className={`px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold flex items-center transition-all ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center whitespace-nowrap transition-all cursor-pointer ${
                   activeMenu === 'Formularios' 
                     ? 'bg-[#0066cc] text-white shadow-md' 
                     : isDarkMode 
@@ -364,19 +364,12 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                 }`}
               >
-                <FilePlus size={15} className="mr-1.5 sm:mr-2 shrink-0" /> Formulários
-                <span className={`ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded-full ${
-                  activeMenu === 'Formularios'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300'
-                }`}>
-                  Aba
-                </span>
+                <FilePlus size={14} className="mr-1.5 shrink-0" /> Formulários
               </button>
 
               <button 
                 onClick={() => selectMenu('Ordens')}
-                className={`px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold flex items-center transition-all ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center whitespace-nowrap transition-all cursor-pointer ${
                   activeMenu === 'Ordens' || activeMenu === 'Ordem de Servico'
                     ? 'bg-[#0066cc] text-white shadow-md' 
                     : isDarkMode 
@@ -384,12 +377,12 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                 }`}
               >
-                <FileText size={15} className="mr-1.5 sm:mr-2 shrink-0" /> Ordens
+                <FileText size={14} className="mr-1.5 shrink-0" /> Ordens
               </button>
 
               <button 
                 onClick={() => selectMenu('VisaoInspetor')}
-                className={`hidden lg:flex px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold items-center transition-all ${
+                className={`${isSidebarOpen ? 'hidden 2xl:flex' : 'hidden xl:flex'} px-3 py-1.5 rounded-full text-xs font-semibold items-center whitespace-nowrap transition-all cursor-pointer ${
                   activeMenu === 'VisaoInspetor' 
                     ? 'bg-[#0066cc] text-white shadow-md' 
                     : isDarkMode 
@@ -397,12 +390,12 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                 }`}
               >
-                <Smartphone size={15} className="mr-1.5 sm:mr-2 shrink-0" /> App Campo
+                <Smartphone size={14} className="mr-1.5 shrink-0" /> App Campo
               </button>
 
               <button 
                 onClick={() => selectMenu('Relatorios')}
-                className={`hidden xl:flex px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold items-center transition-all ${
+                className={`hidden 2xl:flex px-3 py-1.5 rounded-full text-xs font-semibold items-center whitespace-nowrap transition-all cursor-pointer ${
                   activeMenu === 'Relatorios' 
                     ? 'bg-[#0066cc] text-white shadow-md' 
                     : isDarkMode 
@@ -410,12 +403,12 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                 }`}
               >
-                <BarChart2 size={15} className="mr-1.5 sm:mr-2 shrink-0" /> Relatórios
+                <BarChart2 size={14} className="mr-1.5 shrink-0" /> Relatórios
               </button>
 
               <button 
                 onClick={() => selectMenu(activeUnit === 'MG' ? 'VisaoClienteMG' : 'VisaoClienteSP')}
-                className={`flex px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-semibold items-center transition-all ${
+                className={`${isSidebarOpen ? 'hidden 2xl:flex' : 'hidden xl:flex'} px-3 py-1.5 rounded-full text-xs font-semibold items-center whitespace-nowrap transition-all cursor-pointer ${
                   activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente'
                     ? 'bg-[#0066cc] text-white shadow-md' 
                     : isDarkMode 
@@ -424,7 +417,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                 }`}
                 title="Visualizar Portal do Cliente"
               >
-                <Users size={15} className="mr-1.5 sm:mr-2 shrink-0" />
+                <Users size={14} className="mr-1.5 shrink-0" />
                 <span>Portal Cliente</span>
                 <span className={`ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-black ${
                   activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente'
@@ -438,9 +431,9 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
           </div>
 
           {/* Right Side */}
-          <div className={`flex items-center space-x-2 sm:space-x-3 text-sm shrink-0 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+          <div className={`flex items-center space-x-2 text-sm shrink-0 ml-2 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>
             
-            {/* Seletor de Unidade SP / MG */}
+            {/* Seletor de Unidade SP / MG / TODAS */}
             <div className={`flex items-center p-0.5 sm:p-1 rounded-xl border shadow-inner ${
               isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-100 border-slate-200'
             }`}>
@@ -450,7 +443,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                   setActiveUnit('SP');
                   if (activeMenu === 'VisaoClienteMG') setActiveMenu('VisaoClienteSP');
                 }}
-                className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeUnit === 'SP'
                     ? 'bg-[#0066cc] text-white shadow-sm'
                     : isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -459,7 +452,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
               >
                 <span className="w-2 h-2 rounded-full bg-amber-400"></span>
                 <span>SP</span>
-                <span className="hidden md:inline font-bold text-[11px] opacity-90">(São Paulo)</span>
+                <span className="hidden 2xl:inline font-bold text-[11px] opacity-90">(São Paulo)</span>
               </button>
 
               <button
@@ -468,7 +461,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
                   setActiveUnit('MG');
                   if (activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente') setActiveMenu('VisaoClienteMG');
                 }}
-                className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeUnit === 'MG'
                     ? 'bg-red-600 text-white shadow-sm'
                     : isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
@@ -477,7 +470,21 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
               >
                 <span className="w-2 h-2 rounded-full bg-red-400"></span>
                 <span>MG</span>
-                <span className="hidden md:inline font-bold text-[11px] opacity-90">(Minas Gerais)</span>
+                <span className="hidden 2xl:inline font-bold text-[11px] opacity-90">(Minas Gerais)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveUnit('TODAS')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeUnit === 'TODAS'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Visualizar Todas as Unidades (SP + MG)"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span>TODAS</span>
               </button>
             </div>
 
@@ -556,7 +563,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
           )}
 
           {activeMenu === 'VisaoInspetor' && (
-            <InspectorMobileApp onLogout={() => selectMenu('Indicadores')} />
+            <InspectorMobileApp onLogout={() => selectMenu('Indicadores')} disableOnboarding />
           )}
 
           {activeMenu === 'VisaoCliente' && (

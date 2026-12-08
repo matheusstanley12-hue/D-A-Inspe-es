@@ -45,6 +45,7 @@ export default function UserManager() {
     status: SystemUser['status'];
     company: string;
     unit: OperationalUnit;
+    gender: '' | 'masculino' | 'feminino';
     resetPasswordOnEdit: boolean;
   }>({
     name: '',
@@ -53,6 +54,7 @@ export default function UserManager() {
     status: 'ativo',
     company: '',
     unit: 'SP',
+    gender: '',
     resetPasswordOnEdit: false,
   });
 
@@ -82,6 +84,7 @@ export default function UserManager() {
       status: 'ativo',
       company: '',
       unit: cur === 'TODAS' ? 'SP' : cur,
+      gender: '',
       resetPasswordOnEdit: false,
     });
     setEditingUserId(null);
@@ -96,6 +99,7 @@ export default function UserManager() {
       status: user.status,
       company: user.company || '',
       unit: user.unit || 'SP',
+      gender: user.gender || '',
       resetPasswordOnEdit: false,
     });
     setEditingUserId(String(user.id));
@@ -147,6 +151,7 @@ export default function UserManager() {
               role: formData.role,
               status: formData.status,
               unit: formData.unit,
+              gender: formData.gender || undefined,
               company: formData.role === 'cliente' ? formData.company : undefined,
               password: '',
               passwordHash: formData.resetPasswordOnEdit ? undefined : u.passwordHash,
@@ -208,6 +213,7 @@ export default function UserManager() {
           status: formData.status,
           company: formData.role === 'cliente' ? formData.company : undefined,
           unit: formData.unit,
+          gender: formData.gender || undefined,
           mustChangePassword: true,
           updatedAt: nowTs,
         };
@@ -368,16 +374,16 @@ export default function UserManager() {
       {/* Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center shrink-0">
               <h3 className="text-lg font-bold text-gray-800 flex items-center">
                 {editingUserId ? <Edit2 size={18} className="mr-2 text-blue-600"/> : <UserPlus size={18} className="mr-2 text-blue-600"/>}
                 {editingUserId ? 'Editar Usuário' : 'Novo Usuário'}
               </h3>
-              <button onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600 font-bold text-xl">&times;</button>
+              <button onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600 font-bold text-xl cursor-pointer">&times;</button>
             </div>
             
-            <form onSubmit={handleSave} className="p-6 space-y-4">
+            <form onSubmit={handleSave} className="p-6 space-y-4 overflow-y-auto flex-1">
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1">NOME COMPLETO</label>
                 <input 
@@ -457,6 +463,21 @@ export default function UserManager() {
                   </select>
                 </div>
               </div>
+
+              {formData.role === 'inspetor' && (
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">AVATAR DO GUIA DE 1º ACESSO (APK)</label>
+                  <select
+                    value={formData.gender}
+                    onChange={e => setFormData({ ...formData, gender: e.target.value as '' | 'masculino' | 'feminino' })}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-md text-xs focus:ring-1 focus:ring-blue-500 bg-white font-medium"
+                  >
+                    <option value="">Automático pelo nome do inspetor</option>
+                    <option value="masculino">Avatar Masculino (Inspetor)</option>
+                    <option value="feminino">Avatar Feminino (Inspetora)</option>
+                  </select>
+                </div>
+              )}
 
               {formData.role === 'cliente' && (
                 <div className="animate-[fadeIn_0.3s_ease-out]">

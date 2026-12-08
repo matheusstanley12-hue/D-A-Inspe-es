@@ -11,12 +11,15 @@ import { ptBR } from 'date-fns/locale';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { addSystemPDFHeader } from './utils/pdfHeader';
+import { addSystemPDFHeader, generateCorporateFormResponsePDF, saveOrDownloadPDF } from './utils/pdfHeader';
+import { formatSafeDate } from './utils/formatDate';
+import { buildResponseReadableEntries } from './utils/reportLabels';
 import toast from 'react-hot-toast';
 import logoUrl from './assets/logo.jpg';
 import { 
   getServiceOrders, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getFormResponses, RESPONSES_CHANGE_EVENT, type FormResponse,
+  getForms,
   findSystemUserByEmail, MASTER_DEV_EMAIL
 } from './stores/formulariosStore';
 
@@ -75,6 +78,7 @@ export default function ClientPortalMG({
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [equipmentSearch, setEquipmentSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'Todos' | 'Aprovado' | 'Aprovado com Ressalvas' | 'Reprovado'>('Todos');
   const [fullReportModal, setFullReportModal] = useState<EquipmentRecord | null>(null);
   const [selectedScheduleModal, setSelectedScheduleModal] = useState<ServiceOrder | null>(null);
 
@@ -100,7 +104,14 @@ export default function ClientPortalMG({
     registeredUser?.email === MASTER_DEV_EMAIL
       ? 'Matheus Stanley'
       : (registeredUser?.name || 'Cliente');
-  const activeClientName = initialClientName || registeredUser?.company || 'Vale S.A.';
+  const activeClientName =
+    initialClientName ||
+    registeredUser?.company ||
+    registeredUser?.name ||
+    (isImpersonating ? 'Vale S.A.' : '');
+  const isGenericClientView = Boolean(
+    isImpersonating && (!activeClientName || activeClientName === 'Área do Cliente')
+  );
 
   // Normalização para correspondência de nome da empresa
   const normalizeText = (text: string) => {
@@ -114,7 +125,7 @@ export default function ClientPortalMG({
 
   // Filtro estrito de Ordens por Cliente (sem fallback que vaze dados de outras empresas)
   const displayOrders = useMemo(() => {
-    if (!activeClientName || activeClientName === 'Área do Cliente') return orders;
+    if (isGenericClientView) return orders;
     const cleanClient = normalizeText(activeClientName);
     if (!cleanClient) return [];
     return orders.filter(o => {
@@ -122,10 +133,10 @@ export default function ClientPortalMG({
       if (!oClient) return false;
       return oClient.includes(cleanClient) || cleanClient.includes(oClient);
     });
-  }, [orders, activeClientName]);
+  }, [orders, activeClientName, isGenericClientView]);
 
   const displayResponses = useMemo(() => {
-    if (!activeClientName || activeClientName === 'Área do Cliente') return responses;
+    if (isGenericClientView) return responses;
     const cleanClient = normalizeText(activeClientName);
     if (!cleanClient) return [];
     return responses.filter(r => {
@@ -133,7 +144,7 @@ export default function ClientPortalMG({
       if (!clientInResp) return false;
       return clientInResp.includes(cleanClient) || cleanClient.includes(clientInResp);
     });
-  }, [responses, activeClientName]);
+  }, [responses, activeClientName, isGenericClientView]);
 
   // Extração e Normalização de Equipamentos a partir dos Laudos Técnicos
   const allEquipments = useMemo<EquipmentRecord[]>(() => {
@@ -211,27 +222,34 @@ export default function ClientPortalMG({
     return Array.from(monthsMap.values()).sort((a, b) => b.monthNumber - a.monthNumber);
   }, [allEquipments, selectedYear]);
 
-  // Equipamentos filtrados pela navegação de pastas (ou busca direta)
+  // Equipamentos filtrados pela navegação de pastas (ou busca direta / filtro de parecer)
   const displayedEquipments = useMemo(() => {
-    // Se houver termo de busca, busca global em todos os anos e meses
+    const matchesStatus = (e: EquipmentRecord) => statusFilter === 'Todos' || e.status === statusFilter;
+
+    // Se houver termo de busca ou filtro por status ativo fora de mês específico
     if (equipmentSearch.trim()) {
       const q = equipmentSearch.toLowerCase().trim();
-      return allEquipments.filter(e => 
-        e.equipmentName.toLowerCase().includes(q) ||
-        e.tag.toLowerCase().includes(q) ||
-        e.category.toLowerCase().includes(q) ||
-        e.inspector.toLowerCase().includes(q) ||
-        (e.answers?.os_numero || '').toLowerCase().includes(q)
+      return allEquipments.filter(e =>
+        matchesStatus(e) && (
+          e.equipmentName.toLowerCase().includes(q) ||
+          e.tag.toLowerCase().includes(q) ||
+          e.category.toLowerCase().includes(q) ||
+          e.inspector.toLowerCase().includes(q) ||
+          (e.answers?.os_numero || '').toLowerCase().includes(q)
+        )
       );
     }
 
-    // Se estiver navegando por Ano e Mês
     if (selectedYear !== null && selectedMonth !== null) {
-      return allEquipments.filter(e => e.year === selectedYear && e.monthNumber === selectedMonth);
+      return allEquipments.filter(e => e.year === selectedYear && e.monthNumber === selectedMonth && matchesStatus(e));
+    }
+
+    if (statusFilter !== 'Todos') {
+      return allEquipments.filter(matchesStatus);
     }
 
     return [];
-  }, [allEquipments, selectedYear, selectedMonth, equipmentSearch]);
+  }, [allEquipments, selectedYear, selectedMonth, equipmentSearch, statusFilter]);
 
   // Métricas
   const totalOrdens = displayOrders.length;
@@ -294,6 +312,12 @@ export default function ClientPortalMG({
   // Geração de PDF Oficial do Laudo Técnico do Equipamento
   const handleDownloadEquipmentPDF = async (eq: EquipmentRecord) => {
     try {
+      if (eq.rawResponse) {
+        await generateCorporateFormResponsePDF(eq.rawResponse);
+        toast.success(`Laudo do equipamento ${eq.tag} baixado em PDF com sucesso!`);
+        return;
+      }
+
       const doc = new jsPDF();
       const osCode = eq.answers?.os_numero || `LAUDO-${eq.tag}`;
       const startY = await addSystemPDFHeader(doc, `D&A INSPEÇÕES • ${activeClientName} — ${osCode}`);
@@ -354,7 +378,7 @@ export default function ClientPortalMG({
       doc.text(eq.notes || 'Equipamento inspecionado segundo procedimentos técnicos da D&A Inspeções.', 14, finalY + 14, { maxWidth: 180 });
 
       const cleanTag = eq.tag.replace(/[^a-zA-Z0-9]/g, '_');
-      doc.save(`DA_Laudo_${cleanTag}_${eq.year}_${eq.monthName}.pdf`);
+      await saveOrDownloadPDF(doc, `DA_Laudo_${cleanTag}_${eq.year}_${eq.monthName}.pdf`);
       toast.success(`Laudo do equipamento ${eq.tag} baixado em PDF com sucesso!`);
     } catch (err) {
       console.error(err);
@@ -604,6 +628,37 @@ export default function ClientPortalMG({
 
         {/* Área Central / Tabs */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar">
+
+          {/* Abas Rápidas Mobile / Tablet */}
+          <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-3 mb-4 border-b border-slate-200/80 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                activeTab === 'dashboard' ? 'bg-[#0066cc] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              Visão Geral
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('laudos')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                activeTab === 'laudos' ? 'bg-[#0066cc] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              Laudos ({laudosEmitidos})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('cronograma')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                activeTab === 'cronograma' ? 'bg-[#0066cc] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              Cronograma ({agendadas})
+            </button>
+          </div>
           
           {/* TAB 1: DASHBOARD & INDICADORES */}
           {activeTab === 'dashboard' && (
@@ -626,7 +681,7 @@ export default function ClientPortalMG({
                       </span>
                       <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                        Ambiente Seguro & Rastreável
+                        Ambiente Seguro Proflux
                       </span>
                     </div>
 
@@ -789,8 +844,13 @@ export default function ClientPortalMG({
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {displayOrders.slice(0, 5).map(o => (
-                        <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-3 px-4 font-black text-slate-900">{o.code}</td>
+                        <tr
+                          key={o.id}
+                          onClick={() => setSelectedScheduleModal(o)}
+                          className="hover:bg-blue-50/50 transition-colors cursor-pointer"
+                          title="Clique para ver detalhes do agendamento"
+                        >
+                          <td className="py-3 px-4 font-black text-[#0066cc]">{o.code}</td>
                           <td className="py-3 px-4 font-medium text-slate-700">
                             <div className="flex items-center gap-1.5">
                               <MapPin size={13} className="text-blue-500 shrink-0" />
@@ -867,8 +927,26 @@ export default function ClientPortalMG({
                 </div>
               </div>
 
+              {/* Filtros rápidos de Parecer Técnico */}
+              <div className="flex flex-wrap items-center gap-2">
+                {(['Todos', 'Aprovado', 'Aprovado com Ressalvas', 'Reprovado'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                      statusFilter === st
+                        ? 'bg-[#0c1b30] text-white border-[#0c1b30] shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-blue-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+
               {/* Barra de Navegação Breadcrumb (Migalhas de Pão) */}
-              {!equipmentSearch && (
+              {!equipmentSearch && statusFilter === 'Todos' && (
                 <div className="flex items-center justify-between bg-white px-4 py-2.5 rounded-xl border border-slate-200 text-xs shadow-xs">
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
@@ -928,15 +1006,20 @@ export default function ClientPortalMG({
                 </div>
               )}
 
-              {/* MODO 1: RESULTADOS DA BUSCA POR EQUIPAMENTO */}
-              {equipmentSearch.trim() && (
+              {/* MODO 1: RESULTADOS DA BUSCA OU FILTRO POR PARECER */}
+              {(equipmentSearch.trim() || (statusFilter !== 'Todos' && !(selectedYear !== null && selectedMonth !== null))) && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-black text-slate-900">
-                      Resultados para &quot;{equipmentSearch}&quot; ({displayedEquipments.length} equipamentos encontrados)
+                      {equipmentSearch.trim()
+                        ? `Resultados para "${equipmentSearch}" (${displayedEquipments.length} equipamentos)`
+                        : `Laudos com parecer "${statusFilter}" (${displayedEquipments.length})`}
                     </h3>
                     <button
-                      onClick={() => setEquipmentSearch('')}
+                      onClick={() => {
+                        setEquipmentSearch('');
+                        setStatusFilter('Todos');
+                      }}
                       className="text-xs font-bold text-blue-600 hover:underline cursor-pointer"
                     >
                       Voltar à navegação por pastas
@@ -966,7 +1049,7 @@ export default function ClientPortalMG({
               )}
 
               {/* MODO 2: NAVEGAÇÃO DE PASTAS POR ANO (NÍVEL 1) */}
-              {!equipmentSearch && selectedYear === null && (
+              {!equipmentSearch && statusFilter === 'Todos' && selectedYear === null && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider">
@@ -1028,7 +1111,7 @@ export default function ClientPortalMG({
               )}
 
               {/* MODO 3: NAVEGAÇÃO DE SUBPASTAS POR MÊS (NÍVEL 2) */}
-              {!equipmentSearch && selectedYear !== null && selectedMonth === null && (
+              {!equipmentSearch && statusFilter === 'Todos' && selectedYear !== null && selectedMonth === null && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider">
@@ -1245,6 +1328,7 @@ export default function ClientPortalMG({
                     events={calendarEvents}
                     startAccessor="start"
                     endAccessor="end"
+                    culture="pt-BR"
                     style={{ height: '100%' }}
                     messages={{
                       next: 'Próximo',
@@ -1378,28 +1462,71 @@ export default function ClientPortalMG({
                 </div>
               </div>
 
-              {/* Bloco 2: Respostas Técnicas do Formulário de Campo */}
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                  <h4 className="font-extrabold text-slate-800 uppercase tracking-wider text-[11px]">
-                    Verificações e Respostas do Formulário Técnico
-                  </h4>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    {fullReportModal.answers?.os_numero || `OS-2026-${fullReportModal.tag}`}
-                  </span>
-                </div>
+              {/* Bloco 2: Respostas Técnicas do Formulário de Campo (Rótulos Legíveis + Fotos + Assinatura) */}
+              {(() => {
+                const rawResp = fullReportModal.rawResponse;
+                const formDef = rawResp ? getForms().find(f => f.id === rawResp.formId) : undefined;
+                const photoAtts = (rawResp?.attachments || []).filter(a => a.type === 'photo' || a.url?.startsWith('data:image/'));
+                const entries = buildResponseReadableEntries(
+                  rawResp,
+                  formDef?.fields || [],
+                  ['os_numero', 'os_cliente', 'empresa', 'equipamento', 'tag', 'local', 'os_parecer']
+                );
 
-                <div className="divide-y divide-slate-100">
-                  {Object.entries(fullReportModal.answers || {})
-                    .filter(([k]) => !['os_numero', 'os_cliente', 'empresa', 'equipamento', 'tag', 'local', 'os_parecer'].includes(k))
-                    .map(([key, val]) => (
-                      <div key={key} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 hover:bg-slate-50/50">
-                        <span className="font-bold text-slate-600 sm:w-1/2">{key}:</span>
-                        <span className="font-semibold text-slate-900 sm:w-1/2 text-left sm:text-right">{String(val)}</span>
+                return (
+                  <>
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                        <h4 className="font-extrabold text-slate-800 uppercase tracking-wider text-[11px]">
+                          Verificações e Respostas do Formulário Técnico
+                        </h4>
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {fullReportModal.answers?.os_numero || `OS-2026-${fullReportModal.tag}`}
+                        </span>
                       </div>
-                    ))}
-                </div>
-              </div>
+
+                      <div className="divide-y divide-slate-100">
+                        {entries.length > 0 ? entries.map((item, idx) => (
+                          <div key={idx} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 hover:bg-slate-50/50">
+                            <span className="font-bold text-slate-600 sm:w-1/2">{item.label}:</span>
+                            <span className="font-semibold text-slate-900 sm:w-1/2 text-left sm:text-right">{item.value}</span>
+                          </div>
+                        )) : (
+                          <div className="p-4 text-center text-slate-400">
+                            Sem respostas técnicas adicionais registradas neste laudo.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {photoAtts.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
+                          Evidências Fotográficas de Campo ({photoAtts.length})
+                        </h4>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          {photoAtts.map((att, idx) => (
+                            <div key={idx} className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
+                              <img src={att.url} alt={att.name} className="w-full h-32 object-cover" />
+                              <p className="text-[10px] text-slate-500 px-2.5 py-1.5 truncate bg-white border-t border-slate-100 font-semibold">{att.name}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {rawResp?.inspectorSignature && (
+                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Assinatura Digital do Inspetor</span>
+                          <strong className="text-slate-900 text-xs">{fullReportModal.inspector}</strong>
+                        </div>
+                        <img src={rawResp.inspectorSignature} alt="Assinatura" className="h-12 object-contain bg-white px-3 py-1 rounded-xl border border-slate-200" />
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               {/* Bloco 3: Observações Técnicas e Recomendações */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
@@ -1479,7 +1606,7 @@ export default function ClientPortalMG({
                   <CalendarIcon size={14} className="text-blue-500" />
                   <span>
                     {selectedScheduleModal.date
-                      ? format(parse(selectedScheduleModal.date, 'yyyy-MM-dd', new Date()), "EEEE, dd 'de' MMMM 'de' yyyy", { locale: ptBR })
+                      ? formatSafeDate(`${selectedScheduleModal.date}T12:00:00`, 'dd/MM/yyyy', 'Data agendada')
                       : 'Data agendada'}
                   </span>
                 </div>

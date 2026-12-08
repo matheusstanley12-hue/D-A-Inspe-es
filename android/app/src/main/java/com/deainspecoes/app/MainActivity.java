@@ -12,6 +12,8 @@ import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
+
 import com.getcapacitor.BridgeActivity;
 
 import java.io.File;
@@ -27,10 +29,22 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private String sanitizePdfFileName(String rawName) {
+        String base = (rawName == null ? "" : rawName).replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (base.isEmpty() || base.equals(".") || base.equals("..")) {
+            base = "Relatorio_DA.pdf";
+        }
+        if (!base.toLowerCase().endsWith(".pdf")) {
+            base = base + ".pdf";
+        }
+        return base;
+    }
+
     public class AndroidPDFBridge {
         @JavascriptInterface
         public boolean savePdfToDownloads(String base64Data, String fileName) {
             try {
+                String safeFileName = sanitizePdfFileName(fileName);
                 String cleanBase64 = base64Data;
                 if (cleanBase64.contains(",")) {
                     cleanBase64 = cleanBase64.substring(cleanBase64.indexOf(",") + 1);
@@ -42,7 +56,7 @@ public class MainActivity extends BridgeActivity {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentResolver resolver = getContentResolver();
                     ContentValues values = new ContentValues();
-                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName);
                     values.put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf");
                     values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
 
@@ -60,10 +74,19 @@ public class MainActivity extends BridgeActivity {
                     if (!downloadsDir.exists()) {
                         downloadsDir.mkdirs();
                     }
-                    File outFile = new File(downloadsDir, fileName);
+                    File outFile = new File(downloadsDir, safeFileName);
                     try (FileOutputStream fos = new FileOutputStream(outFile)) {
                         fos.write(pdfBytes);
                         fos.flush();
+                    }
+                    try {
+                        savedUri = FileProvider.getUriForFile(
+                            MainActivity.this,
+                            getApplicationContext().getPackageName() + ".fileprovider",
+                            outFile
+                        );
+                    } catch (Exception ignored) {
+                        savedUri = Uri.fromFile(outFile);
                     }
                 }
 
@@ -71,7 +94,7 @@ public class MainActivity extends BridgeActivity {
                 runOnUiThread(() -> {
                     Toast.makeText(
                         MainActivity.this,
-                        "PDF salvo em Downloads: " + fileName,
+                        "PDF salvo em Downloads: " + safeFileName,
                         Toast.LENGTH_LONG
                     ).show();
 

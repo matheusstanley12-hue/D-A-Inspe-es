@@ -8,6 +8,7 @@ import {
   Check, FileText, Tag, MapPin, Clock, User, X, Plus 
 } from 'react-feather';
 import toast from 'react-hot-toast';
+import { formatSafeDate } from './utils/formatDate';
 import { 
   getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getSystemUsers, USERS_CHANGE_EVENT, type SystemUser,
@@ -301,7 +302,7 @@ export default function OperationCalendarView() {
   };
 
   return (
-    <div className="h-full flex w-full max-w-[1600px] mx-auto bg-white animate-[fadeIn_0.3s_ease-out]">
+    <div className="min-h-[640px] flex w-full max-w-[1600px] mx-auto bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden animate-[fadeIn_0.3s_ease-out]">
       
       {/* Left Sidebar */}
       <div className="w-64 border-r border-gray-200 flex flex-col pt-4">
@@ -420,7 +421,7 @@ export default function OperationCalendarView() {
                   <div>
                     <span className="font-bold text-slate-500 block">Data & Horário:</span>
                     <span className="text-slate-900 font-bold text-sm">
-                      {format(selectedEvent.start, 'dd/MM/yyyy')} às {format(selectedEvent.start, 'HH:mm')}
+                      {formatSafeDate(selectedEvent.start, 'dd/MM/yyyy', 'Data não informada')} às {formatSafeDate(selectedEvent.start, 'HH:mm', '--:--')}
                     </span>
                   </div>
                 </div>
@@ -542,15 +543,23 @@ export default function OperationCalendarView() {
                   return;
                 }
 
+                const matchedInspector = users.find(u => u.name === inspector);
+                const matchedClient = clients.find(c => c.companyName === client);
+                const currentUnit = getActiveUnit();
+                const resolvedUnit = matchedClient?.unit && matchedClient.unit !== 'TODAS'
+                  ? matchedClient.unit
+                  : (currentUnit === 'TODAS' ? 'SP' : currentUnit);
+
                 const code = `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
                 const newOrder: ServiceOrder = {
                   id: 'os_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
                   code,
                   client,
                   inspector: inspector || 'Inspetor D&A',
+                  inspectorEmail: matchedInspector?.email,
                   type,
                   location,
-                  unit: getActiveUnit(),
+                  unit: resolvedUnit,
                   status: 'Agendada',
                   date,
                   StartTime,

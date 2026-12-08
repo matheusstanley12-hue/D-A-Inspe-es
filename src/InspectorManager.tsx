@@ -7,8 +7,19 @@ import {
   getExpenses, EXPENSES_CHANGE_EVENT, type InspectorExpense,
   getSystemUsers, USERS_CHANGE_EVENT,
   getClients, CLIENTS_CHANGE_EVENT, type SystemClient,
-  getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT
+  getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT,
+  getActiveUnit
 } from './stores/formulariosStore';
+
+const getInitials = (name?: string): string =>
+  (name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(n => n[0])
+    .join('')
+    .toUpperCase() || 'I';
 
 export interface TripMeal {
   type: string;
@@ -395,7 +406,7 @@ export default function InspectorManager() {
                     <div className="flex justify-between items-start mb-2">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
-                          {insp.name.split(' ').map(n => n[0]).join('')}
+                          {getInitials(insp.name)}
                         </div>
                         <div>
                           <p className="font-bold text-gray-900 group-hover:text-emerald-700 transition-colors">{insp.name}</p>
@@ -423,7 +434,7 @@ export default function InspectorManager() {
                     <div className="flex justify-between items-start mb-2">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
-                          {insp.name.split(' ').map(n => n[0]).join('')}
+                          {getInitials(insp.name)}
                         </div>
                         <div>
                           <p className="font-bold text-gray-900 group-hover:text-blue-700 transition-colors">{insp.name}</p>
@@ -506,7 +517,7 @@ export default function InspectorManager() {
               <div className="flex justify-between items-center mb-6">
                 <div className="flex items-center gap-4">
                   <div className={`w-14 h-14 rounded-full flex items-center justify-center font-bold text-xl ${inspector.status === 'disponivel' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>
-                    {inspector.name.split(' ').map(n => n[0]).join('')}
+                    {getInitials(inspector.name)}
                   </div>
                   <div>
                     <h3 className="font-bold text-2xl text-gray-900">{inspector.name}</h3>
@@ -678,7 +689,7 @@ export default function InspectorManager() {
                                   onClick={() => {
                                     const origin = `${trip.coords[0][0]},${trip.coords[0][1]}`;
                                     const dest = `${trip.coords[trip.coords.length - 1][0]},${trip.coords[trip.coords.length - 1][1]}`;
-                                    window.open(`https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`, '_blank');
+                                    window.open(`https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`, '_blank', 'noopener,noreferrer');
                                   }}
                                   className="bg-slate-900/90 backdrop-blur-md px-2.5 py-1.5 rounded-xl shadow-md border border-white/20 text-white text-xs font-extrabold hover:bg-slate-900 transition-all flex items-center gap-1 cursor-pointer"
                                   title="Abrir no Google Maps oficial"
@@ -902,6 +913,15 @@ export default function InspectorManager() {
                     return;
                   }
 
+                  const selectedInspectorUser = demandForm.inspector !== 'Todos'
+                    ? getSystemUsers().find(u => u.name === demandForm.inspector)
+                    : undefined;
+                  const selectedClientObj = getClients('TODAS').find(c => c.companyName === demandForm.client);
+                  const currentUnit = getActiveUnit();
+                  const resolvedUnit = selectedClientObj?.unit && selectedClientObj.unit !== 'TODAS'
+                    ? selectedClientObj.unit
+                    : (currentUnit === 'TODAS' ? 'SP' : currentUnit);
+
                   const code = `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
                   upsertServiceOrder({
                     id: 'os_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -909,6 +929,8 @@ export default function InspectorManager() {
                     client: demandForm.client,
                     location: demandForm.address || 'Em campo',
                     inspector: demandForm.inspector,
+                    inspectorEmail: selectedInspectorUser?.email,
+                    unit: resolvedUnit,
                     type: demandForm.type,
                     status: 'Agendada',
                     date: demandForm.date,
@@ -968,7 +990,7 @@ export default function InspectorManager() {
                 onClick={() => {
                   const origin = `${fullscreenMapTrip.coords[0][0]},${fullscreenMapTrip.coords[0][1]}`;
                   const dest = `${fullscreenMapTrip.coords[fullscreenMapTrip.coords.length - 1][0]},${fullscreenMapTrip.coords[fullscreenMapTrip.coords.length - 1][1]}`;
-                  window.open(`https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`, '_blank');
+                  window.open(`https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`, '_blank', 'noopener,noreferrer');
                 }}
                 className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
               >

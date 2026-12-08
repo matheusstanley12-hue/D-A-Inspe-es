@@ -57,8 +57,13 @@ function readInitialSavedSession(): InitialSessionState {
           const email = user?.email || saved.email;
           const resolvedUnit: OperationalUnit =
             saved.unit ||
-            (user?.unit && user.unit !== 'TODAS' ? user.unit : undefined) ||
-            (email.toLowerCase().includes('.mg') || (user?.company && user.company.toLowerCase().includes('vale')) ? 'MG' : 'SP');
+            (saved.role !== 'cliente' && user?.unit === 'TODAS'
+              ? 'TODAS'
+              : user?.unit && user.unit !== 'TODAS'
+              ? user.unit
+              : email.toLowerCase().includes('.mg') || (user?.company && user.company.toLowerCase().includes('vale'))
+              ? 'MG'
+              : 'SP');
           return {
             isAuthenticated: true,
             isMasterDev: false,
@@ -137,7 +142,9 @@ function App() {
 
         const metadataUnit = session.user.user_metadata?.unit || localUser?.unit;
         const resolvedUnit: OperationalUnit =
-          metadataUnit && metadataUnit !== 'TODAS'
+          role !== 'cliente' && metadataUnit === 'TODAS'
+            ? 'TODAS'
+            : metadataUnit && metadataUnit !== 'TODAS'
             ? metadataUnit
             : email.toLowerCase().includes('.mg') || email.toLowerCase().includes('bh') || (localUser?.company && localUser.company.toLowerCase().includes('vale'))
             ? 'MG'
@@ -207,9 +214,11 @@ function App() {
             ? 'cliente'
             : 'gestor';
 
-        // Determinação da unidade do usuário (BH / MG ou SP)
+        // Determinação da unidade do usuário (BH / MG, SP ou TODAS para inspetores/gestores multi-unidade)
         let resolvedUnit: OperationalUnit = 'SP';
-        if (registeredUser.unit && registeredUser.unit !== 'TODAS') {
+        if (mappedRole !== 'cliente' && registeredUser.unit === 'TODAS') {
+          resolvedUnit = 'TODAS';
+        } else if (registeredUser.unit && registeredUser.unit !== 'TODAS') {
           resolvedUnit = registeredUser.unit;
         } else if (
           registeredUser.email.toLowerCase().includes('.mg') ||
@@ -400,7 +409,9 @@ function App() {
     setUserEmail(user.email);
     setUserRole(mappedRole);
     const resolvedUnit: OperationalUnit =
-      user.unit && user.unit !== 'TODAS'
+      mappedRole !== 'cliente' && user.unit === 'TODAS'
+        ? 'TODAS'
+        : user.unit && user.unit !== 'TODAS'
         ? user.unit
         : user.email.toLowerCase().includes('.mg') || (user.company && user.company.toLowerCase().includes('vale'))
         ? 'MG'
@@ -459,7 +470,9 @@ function App() {
 
     const existingUser = findSystemUserByEmail(targetEmail);
     const resolvedUnit: OperationalUnit =
-      existingUser?.unit && existingUser.unit !== 'TODAS'
+      targetRole !== 'cliente' && existingUser?.unit === 'TODAS'
+        ? 'TODAS'
+        : existingUser?.unit && existingUser.unit !== 'TODAS'
         ? existingUser.unit
         : targetEmail.toLowerCase().includes('.mg') || (existingUser?.company && existingUser.company.toLowerCase().includes('vale'))
         ? 'MG'
@@ -516,7 +529,7 @@ function App() {
 
   return (
     <>
-      <Toaster position="top-right" toastOptions={{ style: { fontWeight: 'bold' } }} />
+      <Toaster position="top-right" toastOptions={{ duration: 3200, style: { fontWeight: 'bold' } }} containerStyle={{ top: 82 }} />
       {isAuthenticated ? (
         showDevUserSelector && isMasterDevLoggedIn ? (
           /* TELA EXCLUSIVA DO PROGRAMADOR: SELEÇÃO DE QUAL USUÁRIO ACESSAR + BOTÃO SAIR */
@@ -550,16 +563,16 @@ function App() {
               <AdminView onLogout={handleLogout} />
             )}
 
-            {/* Botão Flutuante Exclusivo do Programador (visível apenas para Gestor/Inspetor, NUNCA para o Cliente) */}
-            {isMasterDevLoggedIn && userRole !== 'cliente' && (
-              <div className="fixed bottom-3 right-3 z-50">
+            {/* Botão Flutuante Exclusivo do Programador (visível apenas quando logado como Programador Master) */}
+            {isMasterDevLoggedIn && (
+              <div className="fixed bottom-20 right-3 md:bottom-4 md:right-4 z-50">
                 <button
                   type="button"
                   onClick={() => setShowDevUserSelector(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 bg-[#0c1b30]/95 hover:bg-[#132742] text-amber-300 border border-amber-400/50 rounded-full shadow-2xl text-xs font-bold transition-all cursor-pointer backdrop-blur-md"
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#0c1b30]/90 hover:bg-[#132742] text-amber-300 border border-amber-400/50 rounded-full shadow-2xl text-[11px] font-bold transition-all cursor-pointer backdrop-blur-md"
                   title="Trocar Usuário (Exclusivo Programador)"
                 >
-                  <Terminal size={14} className="text-amber-400" />
+                  <Terminal size={13} className="text-amber-400" />
                   <span>Trocar Usuário</span>
                 </button>
               </div>
