@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   MapPin, Navigation, Camera, DollarSign, CheckCircle, Clock, 
   ChevronRight, LogOut, Coffee, FileText, FilePlus, Folder, ArrowLeft, 
-  Paperclip, Video, X, Check, Upload, Download, Eye, EyeOff, Home, Truck, RefreshCw, HelpCircle, Edit3, Wifi, Key
+  Paperclip, Video, X, Check, Upload, Download, Eye, EyeOff, Home, Truck, RefreshCw, HelpCircle, Edit3, WifiOff, UploadCloud, Key, Trash2, Lock
 } from 'react-feather';
 import { supabase } from './supabaseClient';
 import ModernGpsMap, { type MapPoint } from './components/ModernGpsMap';
@@ -15,14 +15,33 @@ import {
 import { format } from 'date-fns';
 import { formatSafeDate } from './utils/formatDate';
 import { generateCorporateFormResponsePDF } from './utils/pdfHeader';
+import { buildResponseReadableEntries } from './utils/reportLabels';
 import { detectNativeApk, resolveInspectorGender } from './utils/platform';
 import { InspectorAvatarGuide } from './components/InspectorAvatarGuide';
+import { PhotoAnnotatorModal } from './components/PhotoAnnotatorModal';
 import toast from 'react-hot-toast';
 import logoTightUrl from './assets/logo-tight.png';
-import type { InspectionForm, FormResponse, InspectorExpense, ExpenseCategory, SystemClient, ServiceOrder } from './stores/formulariosStore';
+import type {
+  InspectionForm,
+  FormField,
+  FormResponse,
+  InspectorExpense,
+  ExpenseCategory,
+  SystemClient,
+  ServiceOrder,
+  PendingSyncBreakdown,
+  SyncStageKey,
+  SyncStageProgress,
+} from './stores/formulariosStore';
 import { 
   getForms, saveFormResponse, FORMS_CHANGE_EVENT,
   getFormResponses, RESPONSES_CHANGE_EVENT,
+  updatePendingFormResponse,
+  deletePendingFormResponse,
+  getSavedInspectorSignature,
+  loadSavedInspectorSignatureAsync,
+  saveInspectorSignature,
+  clearSavedInspectorSignature,
   getExpenses, saveExpense, EXPENSES_CHANGE_EVENT,
   getClients, CLIENTS_CHANGE_EVENT,
   getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT,
@@ -31,11 +50,14 @@ import {
   getSystemUsers,
   getActiveUnit,
   pushSyncToServer,
-  syncFromServer,
-  getSyncServerUrl,
-  setSyncServerUrl,
+  syncPendingNow,
+  setManualSyncOnlyMode,
   getPendingSyncCount,
-  OUTBOX_CHANGE_EVENT
+  getPendingSyncBreakdown,
+  getPendingResponseIds,
+  OUTBOX_CHANGE_EVENT,
+  peekNextSequentialOsCode,
+  reserveNextSequentialOsCode
 } from './stores/formulariosStore';
 
 let inspectorIdCounter = 0;
@@ -44,8 +66,16 @@ function createInspectorId(prefix: string): string {
   return `${prefix}_${inspectorIdCounter}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function generateFallbackOsCode(): string {
-  return `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+function isOsOrOvField(field: FormField): boolean {
+  if (field.type !== 'text') return false;
+  const label = (field.label || '').toLowerCase();
+  return /(n[ºo°]?\s*(da\s*|do\s*)?o\.?\s*[sv]\.?|o\.?\s*s\.?\s*[-/]\s*o\.?\s*v\.?|pedido\s*\/?\s*ov|\bo\.s\.?\b|\bo\.v\.?\b|ordem de servi)/i.test(label);
+}
+
+function isCompanyField(field: FormField): boolean {
+  if (field.type !== 'text' && field.type !== 'select') return false;
+  const label = (field.label || '').toLowerCase();
+  return /(cliente|empresa|unidade inspecionada|fornecedor)/i.test(label);
 }
 
 function formatUserName(email?: string): string {
@@ -117,7 +147,7 @@ function SignaturePadBox({
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  // Sincroniza imagem quando limpa ou quando carrega rubrica
+  // Sincroniza imagem quando limpa ou quando carrega rubrica/assinatura salva
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -126,6 +156,16 @@ function SignaturePadBox({
 
     if (!signatureDataUrl) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    if (!isDrawingRef.current) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      };
+      img.src = signatureDataUrl;
     }
   }, [signatureDataUrl]);
 
@@ -383,23 +423,31 @@ export default function InspectorMobileApp({
   const isApkEnvironment = detectNativeApk();
   const registeredInspector = userEmail ? findSystemUserByEmail(userEmail) : undefined;
   const avatarGender = resolveInspectorGender(displayUserName, registeredInspector?.gender);
-  const [activeTab, setActiveTab] = useState<'rota' | 'gastos' | 'formularios' | 'preenchidos'>('rota');
+  const [activeTab, setActiveTab] = useState<'rota' | 'gastos' | 'formularios' | 'preenchidos' | 'sincronizacao'>('rota');
   const [activeFormId, setActiveFormId] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [showServerModal, setShowServerModal] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState<string>(() => getSyncServerUrl());
-  const [isTestingServer, setIsTestingServer] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getPendingSyncCount());
+  const [pendingBreakdown, setPendingBreakdown] = useState<PendingSyncBreakdown>(() => getPendingSyncBreakdown());
+  const [pendingResponseIds, setPendingResponseIds] = useState<Set<string>>(() => getPendingResponseIds());
+  const [syncStages, setSyncStages] = useState<SyncStageProgress[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   useEffect(() => {
+    setManualSyncOnlyMode(true);
+
     const updateConn = () => setIsOnline(navigator.onLine);
-    const updateOutbox = () => setPendingSyncCount(getPendingSyncCount());
+    const updateOutbox = () => {
+      setPendingSyncCount(getPendingSyncCount());
+      setPendingBreakdown(getPendingSyncBreakdown());
+      setPendingResponseIds(getPendingResponseIds());
+    };
     window.addEventListener('online', updateConn);
     window.addEventListener('offline', updateConn);
     window.addEventListener(OUTBOX_CHANGE_EVENT, updateOutbox);
     return () => {
+      setManualSyncOnlyMode(false);
       window.removeEventListener('online', updateConn);
       window.removeEventListener('offline', updateConn);
       window.removeEventListener(OUTBOX_CHANGE_EVENT, updateOutbox);
@@ -448,8 +496,8 @@ export default function InspectorMobileApp({
         // offline fallback
       }
 
-      // Sincroniza com servidor da central
-      pushSyncToServer({ users: getSystemUsers() });
+      // Sincroniza imediatamente alteração de segurança com a central quando online
+      pushSyncToServer({ users: getSystemUsers() }, { force: true });
 
       toast.success('Senha alterada com sucesso!');
       setShowChangePasswordModal(false);
@@ -567,9 +615,23 @@ export default function InspectorMobileApp({
     });
   }, [ordersList]);
 
-  // Assinatura do Inspetor (compartilhada entre formulário dinâmico e O.S. da rota)
-  const [inspectorSignature, setInspectorSignature] = useState<string>('');
+  // Assinatura Cadastrada & Assinatura do Inspetor (compartilhada entre formulário dinâmico e O.S. da rota)
+  const [savedSignature, setSavedSignature] = useState<string>(() => getSavedInspectorSignature(userEmail));
+  const [inspectorSignature, setInspectorSignature] = useState<string>(() => getSavedInspectorSignature(userEmail));
   const [signatureModalTarget, setSignatureModalTarget] = useState<'dynamic' | 'os' | null>(null);
+  const [showSignatureRegisterModal, setShowSignatureRegisterModal] = useState(false);
+  const [registerSignatureDraft, setRegisterSignatureDraft] = useState<string>('');
+  const [saveAsDefaultOnSubmit, setSaveAsDefaultOnSubmit] = useState<boolean>(true);
+  const [editingResponse, setEditingResponse] = useState<FormResponse | null>(null);
+  const [deletingResponseConfirm, setDeletingResponseConfirm] = useState<FormResponse | null>(null);
+  const [annotatingPhoto, setAnnotatingPhoto] = useState<{
+    target: 'form' | 'os';
+    fieldId?: string;
+    index: number;
+    name: string;
+    url: string;
+  } | null>(null);
+  const hasPromptedFirstSignatureRef = useRef(false);
 
   // Campos controlados do Formulário de O.S. da Rota (aba Inspeções)
   const [osClientKey, setOsClientKey] = useState<string>('custom');
@@ -595,7 +657,7 @@ export default function InspectorMobileApp({
   });
   const [onboardingStep, setOnboardingStep] = useState(0);
 
-  const handleFinishOnboarding = (targetTab?: 'rota' | 'gastos' | 'formularios' | 'preenchidos') => {
+  const handleFinishOnboarding = (targetTab?: 'rota' | 'gastos' | 'formularios' | 'preenchidos' | 'sincronizacao') => {
     try {
       localStorage.setItem(ONBOARDING_STORAGE_KEY, 'completed');
     } catch {
@@ -608,8 +670,32 @@ export default function InspectorMobileApp({
       setActiveFillingForm(null);
       setActiveFormId(null);
     }
-    toast.success('Bom trabalho em campo! Qualquer dúvida, toque no ícone "?" no topo.');
+    if (!savedSignature && !hasPromptedFirstSignatureRef.current) {
+      hasPromptedFirstSignatureRef.current = true;
+      setRegisterSignatureDraft('');
+      setShowSignatureRegisterModal(true);
+    } else {
+      toast.success('Bom trabalho em campo! Qualquer dúvida, toque no ícone "?" no topo.');
+    }
   };
+
+  useEffect(() => {
+    let active = true;
+    loadSavedInspectorSignatureAsync(userEmail).then((sig) => {
+      if (!active) return;
+      if (sig) {
+        setSavedSignature(sig);
+        setInspectorSignature((prev) => prev || sig);
+      } else if (!disableOnboarding && !showOnboarding && !hasPromptedFirstSignatureRef.current) {
+        hasPromptedFirstSignatureRef.current = true;
+        setRegisterSignatureDraft('');
+        setShowSignatureRegisterModal(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [userEmail, disableOnboarding, showOnboarding]);
 
   // Formulários dinâmicos criados pelo gestor
   const [publishedForms, setPublishedForms] = useState<InspectionForm[]>(() => 
@@ -617,6 +703,10 @@ export default function InspectorMobileApp({
   );
   const [selectedFolder, setSelectedFolder] = useState<string>('Todas');
   const [activeFillingForm, setActiveFillingForm] = useState<InspectionForm | null>(null);
+  const [linkedRouteOrderId, setLinkedRouteOrderId] = useState<string | null>(null);
+  const [activeFormOrderId, setActiveFormOrderId] = useState<string | null>(null);
+  const [activeFormOsCode, setActiveFormOsCode] = useState<string>('');
+  const [activeFormCompany, setActiveFormCompany] = useState<string>('');
   const [formAnswers, setFormAnswers] = useState<Record<string, any>>({});
   const [formAttachments, setFormAttachments] = useState<Record<string, { type: 'photo' | 'video' | 'file'; name: string; url: string }[]>>({});
   const [submittedFormIds, setSubmittedFormIds] = useState<string[]>([]);
@@ -671,13 +761,117 @@ export default function InspectorMobileApp({
   }, []);
 
   const handleManualSync = async () => {
+    if (isSyncing) return;
+    setActiveTab('sincronizacao');
+    setActiveFillingForm(null);
+    setActiveFormId(null);
+
+    const currentBreakdown = getPendingSyncBreakdown();
+    setPendingBreakdown(currentBreakdown);
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toast(
+        currentBreakdown.total > 0
+          ? `Sem internet no momento. ${currentBreakdown.total} item(ns) salvo(s) na fila local para enviar ao reconectar.`
+          : 'Você está em Modo Offline. Tudo o que preencher fica salvo no aparelho até reconectar.',
+        { icon: '📡' }
+      );
+      return;
+    }
+
+    const initialStages: SyncStageProgress[] = [
+      {
+        stage: 'boletins',
+        label: 'Boletins, Laudos e Fotos',
+        activeLabel: currentBreakdown.boletins > 0
+          ? `Aguardando envio (${currentBreakdown.boletins} boletim(ns))`
+          : 'Nenhum boletim pendente',
+        status: currentBreakdown.boletins > 0 ? 'pending' : 'skipped',
+        count: currentBreakdown.boletins,
+      },
+      {
+        stage: 'ordens',
+        label: 'Ordens de Serviço e Rotas GPS',
+        activeLabel: currentBreakdown.ordens > 0
+          ? `Aguardando envio (${currentBreakdown.ordens} O.S.)`
+          : 'Nenhuma O.S. pendente',
+        status: currentBreakdown.ordens > 0 ? 'pending' : 'skipped',
+        count: currentBreakdown.ordens,
+      },
+      {
+        stage: 'combustivel',
+        label: 'Combustível',
+        activeLabel: currentBreakdown.combustivel > 0
+          ? `Aguardando envio (${currentBreakdown.combustivel})`
+          : 'Nenhum gasto de combustível pendente',
+        status: currentBreakdown.combustivel > 0 ? 'pending' : 'skipped',
+        count: currentBreakdown.combustivel,
+      },
+      {
+        stage: 'alimentacao',
+        label: 'Alimentação',
+        activeLabel: currentBreakdown.alimentacao > 0
+          ? `Aguardando envio (${currentBreakdown.alimentacao})`
+          : 'Nenhum gasto de alimentação pendente',
+        status: currentBreakdown.alimentacao > 0 ? 'pending' : 'skipped',
+        count: currentBreakdown.alimentacao,
+      },
+      {
+        stage: 'hotel',
+        label: 'Hotel / Hospedagem',
+        activeLabel: currentBreakdown.hotel > 0
+          ? `Aguardando envio (${currentBreakdown.hotel})`
+          : 'Nenhum gasto de hotel pendente',
+        status: currentBreakdown.hotel > 0 ? 'pending' : 'skipped',
+        count: currentBreakdown.hotel,
+      },
+      {
+        stage: 'atualizacoes',
+        label: 'Atualizações da Central Web',
+        activeLabel: 'Aguardando verificação na Central...',
+        status: 'pending',
+        count: 1,
+      },
+    ];
+
+    setSyncStages(initialStages);
     setIsSyncing(true);
-    const ok = await syncFromServer();
-    setIsSyncing(false);
-    if (ok) {
-      toast.success('Sincronizado com o sistema central!');
-    } else {
-      toast('Dados salvos localmente (sincronização automática ativa).', { icon: '🔄' });
+    try {
+      const result = await syncPendingNow(true, (progress) => {
+        setSyncStages(prev => prev.map(s => (s.stage === progress.stage ? { ...s, ...progress } : s)));
+      });
+      setPendingSyncCount(result.remainingCount);
+      setPendingBreakdown(getPendingSyncBreakdown());
+      setPendingResponseIds(getPendingResponseIds());
+      setPublishedForms(getForms().filter(f => f.status === 'published'));
+      setFilledResponses(getFormResponses());
+      setGastos(getExpenses());
+      setClientsList(getClients());
+      setOrdersList(getServiceOrders());
+
+      if (result.offline) {
+        toast(
+          result.remainingCount > 0
+            ? `Sem internet no momento. ${result.remainingCount} item(ns) salvo(s) com segurança na fila para enviar ao reconectar.`
+            : 'Você está em Modo Offline. Tudo o que preencher fica salvo no aparelho até reconectar.',
+          { icon: '📡' }
+        );
+      } else if (result.ok) {
+        setLastSyncedAt(format(new Date(), 'HH:mm:ss'));
+        if (result.syncedCount > 0) {
+          toast.success(`${result.syncedCount} item(ns) enviado(s) e sistema atualizado!`);
+        } else {
+          toast.success('Tudo já está 100% sincronizado com o sistema central!');
+        }
+      } else {
+        toast.error(
+          result.remainingCount > 0
+            ? `Conexão instável. ${result.remainingCount} item(ns) continuam salvos localmente aguardando envio.`
+            : 'Não foi possível contactar o servidor agora. Seus dados locais estão seguros.'
+        );
+      }
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -686,8 +880,9 @@ export default function InspectorMobileApp({
     setTimeout(() => {
       setIsStarting(false);
 
-      // Inicia rastreamento de trajeto GPS para esta demanda
+      // Inicia rastreamento de trajeto GPS para esta demanda e vincula aos formulários
       setActiveTrackingOrderId(order.id);
+      setLinkedRouteOrderId(order.id);
       try {
         localStorage.setItem('da_active_tracking_order_id', order.id);
       } catch {}
@@ -712,16 +907,19 @@ export default function InspectorMobileApp({
         progress: Math.max(order.progress || 0, 50),
       });
       setOrdersList(getServiceOrders());
-      toast.success(`Demanda ${order.code} iniciada! GPS ativado calculando km e trajeto em tempo real.`);
+      toast.success(`Demanda ${order.code} (${order.client}) iniciada e vinculada!`);
     }, 400);
   };
 
   // Abrir formulário de O.S. (de uma demanda agendada ou nova O.S. avulsa em campo)
   const handleOpenOsForm = (order?: ServiceOrder) => {
-    setInspectorSignature('');
+    setEditingResponse(null);
+    setInspectorSignature(savedSignature || '');
     setOsPhotos([]);
     if (order) {
+      const resolvedOrderCode = reserveNextSequentialOsCode(order.code) || reserveNextSequentialOsCode();
       setActiveFormId(order.id);
+      setLinkedRouteOrderId(order.id);
       const matchedClient = clientsList.find(
         c => (c.companyName || '').trim().toLowerCase() === (order.client || '').trim().toLowerCase()
       );
@@ -737,12 +935,55 @@ export default function InspectorMobileApp({
         setOsAddress(order.location || '');
       }
       setOsType(order.type || 'Diligenciamento');
-      setOsOrderNumber(order.code || `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`);
+      setOsOrderNumber(resolvedOrderCode);
       setOsStatusResult('Conforme / Aprovado');
       setOsNotes(order.notes || '');
+      if (order.status !== 'Em Andamento' && order.status !== 'Concluída') {
+        upsertServiceOrder({
+          ...order,
+          code: resolvedOrderCode,
+          status: 'Em Andamento',
+          startedAt: order.startedAt || new Date().toISOString(),
+          progress: Math.max(order.progress || 0, 50),
+        });
+        setOrdersList(getServiceOrders());
+      }
     } else {
-      setActiveFormId('new_os');
+      const seqCode = reserveNextSequentialOsCode();
       const firstClient = clientsList[0];
+      const resolvedClient = firstClient ? firstClient.companyName : '';
+      const resolvedAddress = firstClient?.address || '';
+      const activeUnitVal = getActiveUnit();
+      const resolvedUnit =
+        firstClient?.unit && firstClient.unit !== 'TODAS'
+          ? firstClient.unit
+          : (activeUnitVal === 'TODAS' ? 'SP' : activeUnitVal);
+      const createdId = createInspectorId('os');
+
+      upsertServiceOrder({
+        id: createdId,
+        code: seqCode,
+        client: resolvedClient || 'Em campo',
+        location: resolvedAddress || 'Em campo',
+        inspector: displayUserName,
+        inspectorEmail: userEmail,
+        type: 'Diligenciamento',
+        unit: resolvedUnit,
+        status: 'Em Andamento',
+        date: format(new Date(), 'yyyy-MM-dd'),
+        StartTime: format(new Date(), 'HH:mm'),
+        progress: 50,
+        startedAt: new Date().toISOString(),
+        notes: '',
+        createdAt: new Date().toISOString(),
+      });
+      setOrdersList(getServiceOrders());
+      setActiveTrackingOrderId(createdId);
+      try {
+        localStorage.setItem('da_active_tracking_order_id', createdId);
+      } catch {}
+
+      setActiveFormId(createdId);
       if (firstClient) {
         setOsClientKey(firstClient.id);
         setOsClientName(firstClient.companyName);
@@ -755,9 +996,10 @@ export default function InspectorMobileApp({
         setOsAddress('');
       }
       setOsType('Diligenciamento');
-      setOsOrderNumber(`OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`);
+      setOsOrderNumber(seqCode);
       setOsStatusResult('Conforme / Aprovado');
       setOsNotes('');
+      toast.success(`O.S. automática ${seqCode} iniciada e em execução!`);
     }
   };
 
@@ -777,7 +1019,9 @@ export default function InspectorMobileApp({
   const handleOsPhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
+    const selectedFiles = Array.from(files);
+    const shouldAutoOpenEditor = selectedFiles.length === 1;
+    selectedFiles.forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
@@ -793,8 +1037,23 @@ export default function InspectorMobileApp({
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             const compressed = canvas.toDataURL('image/jpeg', 0.78);
-            setOsPhotos(prev => [...prev, { type: 'photo', name: file.name, url: compressed }]);
-            toast.success('Foto adicionada à Ordem de Serviço!');
+            let insertedIdx = 0;
+            setOsPhotos(prev => {
+              insertedIdx = prev.length;
+              return [...prev, { type: 'photo', name: file.name, url: compressed }];
+            });
+            if (shouldAutoOpenEditor) {
+              setTimeout(() => {
+                setAnnotatingPhoto({
+                  target: 'os',
+                  index: insertedIdx,
+                  name: file.name,
+                  url: compressed,
+                });
+              }, 0);
+            } else {
+              toast.success('Foto adicionada à Ordem de Serviço!');
+            }
           }
         };
         img.onerror = () => {
@@ -832,8 +1091,14 @@ export default function InspectorMobileApp({
       { id: 'os_fotos', type: 'photo' as const, label: 'Registro Fotográfico da O.S.', required: false, options: [] },
     ];
 
-    const finalCode = osOrderNumber.trim() || generateFallbackOsCode();
-    const responseId = createInspectorId('resp_os');
+    const finalCode = osOrderNumber.trim() || reserveNextSequentialOsCode();
+    const isEditingOs = Boolean(editingResponse);
+    const responseId = editingResponse ? editingResponse.id : createInspectorId('resp_os');
+
+    if (saveAsDefaultOnSubmit && inspectorSignature && inspectorSignature !== savedSignature) {
+      saveInspectorSignature(userEmail, inspectorSignature);
+      setSavedSignature(inspectorSignature);
+    }
 
     const existingOrder = activeFormId && activeFormId !== 'new_os'
       ? ordersList.find(o => o.id === activeFormId)
@@ -851,14 +1116,14 @@ export default function InspectorMobileApp({
 
     const newResponse: FormResponse = {
       id: responseId,
-      formId: `os_rota_${activeFormId || 'campo'}`,
+      formId: editingResponse ? editingResponse.formId : `os_rota_${activeFormId || 'campo'}`,
       formName: `Ordem de Serviço (${osType}) - ${osClientName.trim()}`,
       category: osType || 'Diligenciamento',
-      unit: resolvedOsUnit,
+      unit: editingResponse ? editingResponse.unit : resolvedOsUnit,
       inspectorName: displayUserName,
       inspectorEmail: userEmail,
       inspectorSignature: inspectorSignature,
-      submittedAt: new Date().toISOString(),
+      submittedAt: editingResponse ? editingResponse.submittedAt : new Date().toISOString(),
       answers: {
         os_numero: finalCode,
         os_cliente: osClientName.trim(),
@@ -871,6 +1136,28 @@ export default function InspectorMobileApp({
       fieldsSnapshot: osFieldsSnapshot,
       attachments: osPhotos.map(p => ({ fieldId: 'os_fotos', ...p })),
     };
+
+    if (isEditingOs) {
+      const updatedOk = updatePendingFormResponse(newResponse);
+      if (!updatedOk) {
+        toast.error('Esta O.S. já foi sincronizada com o sistema e não pode mais ser alterada.');
+        setEditingResponse(null);
+        setSignatureModalTarget(null);
+        setActiveFormId(null);
+        setActiveTab('preenchidos');
+        return;
+      }
+      setFilledResponses(getFormResponses());
+      setPendingSyncCount(getPendingSyncCount());
+      setPendingBreakdown(getPendingSyncBreakdown());
+      setPendingResponseIds(getPendingResponseIds());
+      setEditingResponse(null);
+      setSignatureModalTarget(null);
+      setActiveFormId(null);
+      setActiveTab('preenchidos');
+      toast.success('O.S. pendente atualizada! Toque em Sincronizar quando concluir.');
+      return;
+    }
 
     saveFormResponse(newResponse);
     setFilledResponses(getFormResponses());
@@ -911,6 +1198,7 @@ export default function InspectorMobileApp({
 
     // Limpa a sessão de rastreamento ativa
     setActiveTrackingOrderId(null);
+    setLinkedRouteOrderId(null);
     setActiveTripTrail([]);
     setActiveTripKm(0);
     try {
@@ -919,12 +1207,12 @@ export default function InspectorMobileApp({
       localStorage.removeItem('da_active_trip_km');
     } catch {}
 
-    toast.success(`O.S. Concluída! Trajeto e ${finalKm.toFixed(1)} km gravados para auditoria do Gestor.`);
+    toast.success(`O.S. Concluída (${finalKm.toFixed(1)} km)! Salva no aparelho e pronta na aba Preenchidos.`);
 
     setSignatureModalTarget(null);
     setActiveFormId(null);
     setActiveTab('preenchidos');
-    toast.success('O.S. assinada digitalmente, enviada ao sistema e pronta para baixar em PDF!');
+    toast('O.S. assinada e salva na fila. Toque em "Sincronizar" no topo quando quiser enviar ao sistema.', { icon: '💾' });
   };
 
   const handleReceiptPhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -964,7 +1252,7 @@ export default function InspectorMobileApp({
     setGastoDescription('');
     setGastoReceiptUrl('');
     setGastoReceiptName('');
-    toast.success(`Gasto de ${categoryLabel} (R$ ${val.toFixed(2)}) enviado ao sistema!`);
+    toast.success(`Gasto de ${categoryLabel} (R$ ${val.toFixed(2)}) salvo localmente! Toque em Sincronizar para enviar.`);
   };
 
   const handleDownloadFormPDF = async (resp: FormResponse) => {
@@ -978,18 +1266,232 @@ export default function InspectorMobileApp({
     }
   };
 
-  // Abrir formulário para preenchimento (estilo Google Forms)
-  const handleOpenForm = (form: InspectionForm) => {
+  const activeLinkedRouteOrder = ordersList.find(
+    o =>
+      o.status !== 'Concluída' &&
+      ((linkedRouteOrderId && o.id === linkedRouteOrderId) ||
+        (activeTrackingOrderId &&
+          o.id === activeTrackingOrderId &&
+          !String(o.notes || '').startsWith('Formulário iniciado em campo:')))
+  );
+
+  // Atualizar empresa/cliente vinculada ao formulário aberto e sincronizar com O.S. em execução
+  const handleActiveFormCompanyChange = (nextCompany: string) => {
+    setActiveFormCompany(nextCompany);
+    setFormAnswers(prev => {
+      const updated: Record<string, any> = { ...prev, os_cliente: nextCompany };
+      if (activeFillingForm) {
+        for (const f of activeFillingForm.fields) {
+          if (isCompanyField(f) && f.type === 'text') {
+            updated[f.id] = nextCompany;
+          }
+        }
+      }
+      return updated;
+    });
+    if (activeFormOrderId && !editingResponse && nextCompany.trim()) {
+      const currentOrd = getServiceOrders().find(o => o.id === activeFormOrderId);
+      if (currentOrd && currentOrd.status !== 'Concluída') {
+        upsertServiceOrder({
+          ...currentOrd,
+          client: nextCompany.trim(),
+        });
+        setOrdersList(getServiceOrders());
+      }
+    }
+  };
+
+  // Abrir formulário para preenchimento (estilo Google Forms) já gerando/vinculando O.S./O.V. sequencial em execução
+  const handleOpenForm = (form: InspectionForm, explicitOrder?: ServiceOrder) => {
+    const ordersSnapshot = getServiceOrders();
+    const routeOrder =
+      explicitOrder ||
+      ordersSnapshot.find(
+        o =>
+          o.status !== 'Concluída' &&
+          ((linkedRouteOrderId && o.id === linkedRouteOrderId) ||
+            (activeTrackingOrderId &&
+              o.id === activeTrackingOrderId &&
+              !String(o.notes || '').startsWith('Formulário iniciado em campo:')))
+      );
+
+    let resolvedCode = '';
+    let resolvedCompany = '';
+    let resolvedOrderId = '';
+
+    if (routeOrder) {
+      resolvedCode = reserveNextSequentialOsCode(routeOrder.code) || reserveNextSequentialOsCode();
+      resolvedCompany = routeOrder.client || '';
+      resolvedOrderId = routeOrder.id;
+      setLinkedRouteOrderId(routeOrder.id);
+      setActiveTrackingOrderId(routeOrder.id);
+      try {
+        localStorage.setItem('da_active_tracking_order_id', routeOrder.id);
+      } catch {}
+      if (routeOrder.status !== 'Em Andamento' || routeOrder.code !== resolvedCode) {
+        upsertServiceOrder({
+          ...routeOrder,
+          code: resolvedCode,
+          status: 'Em Andamento',
+          progress: Math.max(routeOrder.progress || 0, 50),
+          startedAt: routeOrder.startedAt || new Date().toISOString(),
+        });
+        setOrdersList(getServiceOrders());
+      }
+    } else {
+      resolvedCode = reserveNextSequentialOsCode();
+      const newOrderId = createInspectorId('os');
+      const activeUnitVal = getActiveUnit();
+      const resolvedUnit =
+        form.unit && form.unit !== 'TODAS'
+          ? form.unit
+          : (activeUnitVal === 'TODAS' ? 'SP' : activeUnitVal);
+      upsertServiceOrder({
+        id: newOrderId,
+        code: resolvedCode,
+        client: 'Em campo (definir empresa)',
+        location: 'Em campo',
+        inspector: displayUserName,
+        inspectorEmail: userEmail,
+        type: form.category || form.name,
+        unit: resolvedUnit,
+        status: 'Em Andamento',
+        date: format(new Date(), 'yyyy-MM-dd'),
+        StartTime: format(new Date(), 'HH:mm'),
+        progress: 50,
+        startedAt: new Date().toISOString(),
+        notes: `Formulário iniciado em campo: ${form.name}`,
+        createdAt: new Date().toISOString(),
+      });
+      resolvedOrderId = newOrderId;
+      setOrdersList(getServiceOrders());
+      setActiveTrackingOrderId(newOrderId);
+      try {
+        localStorage.setItem('da_active_tracking_order_id', newOrderId);
+      } catch {}
+    }
+
+    const initialAnswers: Record<string, any> = {
+      os_numero: resolvedCode,
+      ...(resolvedCompany ? { os_cliente: resolvedCompany } : {}),
+    };
+    for (const f of form.fields) {
+      if (isOsOrOvField(f)) {
+        initialAnswers[f.id] = resolvedCode;
+      } else if (resolvedCompany && isCompanyField(f)) {
+        if (f.type === 'text') {
+          initialAnswers[f.id] = resolvedCompany;
+        } else if (f.type === 'select' && Array.isArray(f.options)) {
+          const optMatch = f.options.find(
+            opt => opt.label.trim().toLowerCase() === resolvedCompany.trim().toLowerCase()
+          );
+          if (optMatch) initialAnswers[f.id] = optMatch.label;
+        }
+      }
+    }
+
+    setEditingResponse(null);
+    setActiveFormOrderId(resolvedOrderId);
+    setActiveFormOsCode(resolvedCode);
+    setActiveFormCompany(resolvedCompany);
     setActiveFillingForm(form);
-    setFormAnswers({});
+    setFormAnswers(initialAnswers);
     setFormAttachments({});
-    setInspectorSignature('');
+    setInspectorSignature(savedSignature || '');
+    toast.success(
+      routeOrder
+        ? `O.S. ${resolvedCode} (${resolvedCompany}) carregada automaticamente!`
+        : `O.S. automática ${resolvedCode} gerada e em execução!`
+    );
+  };
+
+  // Reabrir formulário preenchido que ainda não foi sincronizado (antes da sincronização)
+  const handleReopenPendingResponse = (resp: FormResponse) => {
+    if (!pendingResponseIds.has(resp.id)) {
+      toast.error('Este formulário já foi sincronizado e está bloqueado para alterações.');
+      return;
+    }
+
+    if (resp.formId.startsWith('os_rota_')) {
+      setEditingResponse(resp);
+      setActiveFillingForm(null);
+      setOsClientKey('custom');
+      setOsClientName(String(resp.answers?.os_cliente || ''));
+      const rawCnpj = String(resp.answers?.os_cnpj || '');
+      setOsCpfCnpj(rawCnpj === 'Não informado' ? '' : rawCnpj);
+      const rawAddr = String(resp.answers?.os_endereco || '');
+      setOsAddress(rawAddr === 'Em campo' ? '' : rawAddr);
+      setOsType(String(resp.answers?.os_tipo || resp.category || 'Diligenciamento'));
+      setOsOrderNumber(String(resp.answers?.os_numero || ''));
+      setOsStatusResult(String(resp.answers?.os_parecer || 'Conforme / Aprovado'));
+      setOsNotes(String(resp.answers?.os_observacoes || ''));
+      setOsPhotos((resp.attachments || []).map(a => ({ type: a.type, name: a.name, url: a.url })));
+      setInspectorSignature(resp.inspectorSignature || savedSignature || '');
+      setActiveFormId(resp.formId.replace('os_rota_', '') || 'new_os');
+      setActiveTab('rota');
+      toast('O.S. reaberta para edição antes da sincronização!', { icon: '✏️' });
+      return;
+    }
+
+    const foundForm = getForms().find(f => f.id === resp.formId);
+    const targetForm: InspectionForm = foundForm || {
+      id: resp.formId,
+      name: resp.formName,
+      description: 'Edição de formulário pendente antes da sincronização',
+      category: resp.category || 'Geral',
+      unit: resp.unit || 'SP',
+      status: 'published',
+      color: 'blue',
+      createdAt: resp.submittedAt || new Date().toISOString(),
+      fields: resp.fieldsSnapshot || [],
+    };
+
+    const groupedAtts: Record<string, { type: 'photo' | 'video' | 'file'; name: string; url: string }[]> = {};
+    (resp.attachments || []).forEach(att => {
+      const fId = att.fieldId || 'anexos';
+      if (!groupedAtts[fId]) groupedAtts[fId] = [];
+      groupedAtts[fId].push({ type: att.type, name: att.name, url: att.url });
+    });
+
+    const osFieldMatch = targetForm.fields.find(isOsOrOvField);
+    const companyFieldMatch = targetForm.fields.find(isCompanyField);
+    const reopenOs = String(resp.answers?.os_numero || (osFieldMatch ? resp.answers?.[osFieldMatch.id] : '') || '');
+    const reopenCompany = String(resp.answers?.os_cliente || (companyFieldMatch ? resp.answers?.[companyFieldMatch.id] : '') || '');
+
+    setEditingResponse(resp);
+    setActiveFormId(null);
+    setActiveFormOrderId(null);
+    setActiveFormOsCode(reopenOs);
+    setActiveFormCompany(reopenCompany);
+    setActiveFillingForm(targetForm);
+    setFormAnswers({ ...(resp.answers || {}) });
+    setFormAttachments(groupedAtts);
+    setInspectorSignature(resp.inspectorSignature || savedSignature || '');
+    setActiveTab('formularios');
+    toast('Formulário reaberto para edição antes da sincronização!', { icon: '✏️' });
+  };
+
+  const handleConfirmDeletePendingResponse = () => {
+    if (!deletingResponseConfirm) return;
+    const deleted = deletePendingFormResponse(deletingResponseConfirm.id);
+    if (!deleted) {
+      toast.error('Este formulário já foi sincronizado e não pode mais ser apagado.');
+    } else {
+      setFilledResponses(getFormResponses());
+      setPendingSyncCount(getPendingSyncCount());
+      setPendingBreakdown(getPendingSyncBreakdown());
+      setPendingResponseIds(getPendingResponseIds());
+      toast.success('Formulário pendente apagado do aparelho!');
+    }
+    setDeletingResponseConfirm(null);
   };
 
   // Upload real de arquivos / fotos / vídeos (convertendo fotos para Base64 comprimido para persistir e sair no PDF)
   const handleFileSelect = (fieldId: string, type: 'photo' | 'video' | 'file', e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    const selectedFiles = Array.from(files);
+    const shouldAutoOpenEditor = selectedFiles.length === 1;
     const fieldDef = activeFillingForm?.fields.find(f => f.id === fieldId);
     const shouldStampGps = Boolean(fieldDef?.stampGpsTimestamp);
 
@@ -1013,7 +1515,7 @@ export default function InspectorMobileApp({
       });
     };
 
-    Array.from(files).forEach((file) => {
+    selectedFiles.forEach((file) => {
       if (type === 'photo' || file.type.startsWith('image/')) {
         const reader = new FileReader();
         reader.onload = () => {
@@ -1051,11 +1553,28 @@ export default function InspectorMobileApp({
               }
 
               const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.78);
-              setFormAttachments(prev => ({
-                ...prev,
-                [fieldId]: [...(prev[fieldId] || []), { type: 'photo', name: file.name, url: compressedDataUrl }]
-              }));
-              toast.success('Foto anexada!');
+              let insertedIdx = 0;
+              setFormAttachments(prev => {
+                const currentList = prev[fieldId] || [];
+                insertedIdx = currentList.length;
+                return {
+                  ...prev,
+                  [fieldId]: [...currentList, { type: 'photo', name: file.name, url: compressedDataUrl }]
+                };
+              });
+              if (shouldAutoOpenEditor) {
+                setTimeout(() => {
+                  setAnnotatingPhoto({
+                    target: 'form',
+                    fieldId,
+                    index: insertedIdx,
+                    name: file.name,
+                    url: compressedDataUrl,
+                  });
+                }, 0);
+              } else {
+                toast.success('Foto anexada!');
+              }
             }
           };
           img.onerror = () => {
@@ -1082,135 +1601,6 @@ export default function InspectorMobileApp({
         toast.error(`O arquivo "${file.name}" excede 5 MB para sincronização. Comprima ou selecione um menor.`);
       }
     });
-    e.target.value = '';
-  };
-
-  // Captura pela Lente D&A (botão central de câmera com carimbo técnico D&A + GPS real)
-  const handleLenteCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const getQuickGps = (): Promise<string> => {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        return Promise.resolve('');
-      }
-      return new Promise(resolve => {
-        const timer = setTimeout(() => resolve(''), 1200);
-        navigator.geolocation.getCurrentPosition(
-          pos => {
-            clearTimeout(timer);
-            resolve(`Lat: ${pos.coords.latitude.toFixed(5)}, Lon: ${pos.coords.longitude.toFixed(5)}`);
-          },
-          () => {
-            clearTimeout(timer);
-            resolve('');
-          },
-          { enableHighAccuracy: true, timeout: 1100, maximumAge: 60000 }
-        );
-      });
-    };
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = async () => {
-        const gpsCoordText = await getQuickGps();
-        const maxW = 800;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-        // Carimbo Técnico D&A na parte inferior da foto
-        const barH = Math.max(44, Math.round(canvas.height * 0.1));
-        ctx.fillStyle = 'rgba(7, 29, 61, 0.82)';
-        ctx.fillRect(0, canvas.height - barH, canvas.width, barH);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(0, canvas.height - barH, canvas.width, 3);
-
-        const fontSizeTitle = Math.max(11, Math.round(barH * 0.32));
-        const fontSizeSub = Math.max(10, Math.round(barH * 0.27));
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `bold ${fontSizeTitle}px Arial, sans-serif`;
-        ctx.fillText(
-          gpsCoordText ? `D&A INSPEÇÕES • ${gpsCoordText}` : `D&A INSPEÇÕES • LENTE D&A`,
-          12,
-          canvas.height - barH + fontSizeTitle + 6
-        );
-
-        ctx.fillStyle = '#bae6fd';
-        ctx.font = `${fontSizeSub}px Arial, sans-serif`;
-        ctx.fillText(
-          `Data: ${format(new Date(), 'dd/MM/yyyy HH:mm:ss')} • Inspetor: ${displayUserName}`,
-          12,
-          canvas.height - 8
-        );
-
-        const stampedDataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        const photoName = `Lente_DA_${format(new Date(), 'ddMMyyyy_HHmmss')}.jpg`;
-
-        // Se estiver preenchendo um formulário dinâmico, anexa automaticamente ao primeiro campo de foto
-        if (activeFillingForm) {
-          const photoField = activeFillingForm.fields.find(f => f.type === 'photo') || activeFillingForm.fields[0];
-          if (photoField) {
-            setFormAttachments(prev => ({
-              ...prev,
-              [photoField.id]: [...(prev[photoField.id] || []), { type: 'photo', name: photoName, url: stampedDataUrl }]
-            }));
-            toast.success('Foto com carimbo D&A anexada ao formulário atual!');
-            return;
-          }
-        }
-
-        // Se estiver preenchendo a O.S. da rota, anexa às fotos da O.S.
-        if (activeFormId !== null) {
-          setOsPhotos(prev => [...prev, { type: 'photo', name: photoName, url: stampedDataUrl }]);
-          toast.success('Foto com carimbo D&A anexada à Ordem de Serviço!');
-          return;
-        }
-
-        // Caso contrário, gera um Registro Fotográfico Rápido Lente D&A na aba Preenchidos
-        const currentUnit = getActiveUnit();
-        const quickResp: FormResponse = {
-          id: createInspectorId('resp_lente'),
-          formId: 'lente_da_evidencia',
-          formName: `Evidência Fotográfica Lente D&A (${format(new Date(), 'dd/MM HH:mm')})`,
-          category: 'Lente D&A • Campo',
-          unit: currentUnit === 'TODAS' ? 'SP' : currentUnit,
-          inspectorName: displayUserName,
-          inspectorEmail: userEmail,
-          inspectorSignature: generateRubricDataUrl(displayUserName),
-          submittedAt: new Date().toISOString(),
-          answers: {
-            local_evidencia: gpsCoordText || 'Registro Rápido em Campo',
-            horario_captura: format(new Date(), 'dd/MM/yyyy HH:mm:ss'),
-            status_evidencia: 'Conforme / Registrado com Carimbo Oficial D&A',
-          },
-          fieldsSnapshot: [
-            { id: 'local_evidencia', type: 'text', label: 'Origem / GPS do Registro', required: true, options: [] },
-            { id: 'horario_captura', type: 'text', label: 'Data e Hora da Captura', required: true, options: [] },
-            { id: 'status_evidencia', type: 'text', label: 'Status da Evidência', required: true, options: [] },
-            { id: 'foto_lente', type: 'photo', label: 'Fotografia Carimbada Lente D&A', required: true, options: [] },
-          ],
-          attachments: [{ fieldId: 'foto_lente', type: 'photo', name: photoName, url: stampedDataUrl }],
-        };
-
-        saveFormResponse(quickResp);
-        setFilledResponses(getFormResponses());
-        setActiveTab('preenchidos');
-        toast.success('Foto carimbada pela Lente D&A e salva em Preenchidos (pronta para PDF)!');
-      };
-      img.onerror = () => toast.error('Não foi possível processar a foto capturada.');
-      img.src = reader.result as string;
-    };
-    reader.onerror = () => toast.error('Erro ao ler a imagem capturada.');
-    reader.readAsDataURL(file);
     e.target.value = '';
   };
 
@@ -1268,34 +1658,144 @@ export default function InspectorMobileApp({
       atts.forEach(a => allAttachments.push({ fieldId: fId, ...a }));
     });
 
+    if (saveAsDefaultOnSubmit && inspectorSignature && inspectorSignature !== savedSignature) {
+      saveInspectorSignature(userEmail, inspectorSignature);
+      setSavedSignature(inspectorSignature);
+    }
+
     const activeUnitVal = getActiveUnit();
     const resolvedRespUnit =
       activeFillingForm.unit && activeFillingForm.unit !== 'TODAS'
         ? activeFillingForm.unit
         : (activeUnitVal === 'TODAS' ? 'SP' : activeUnitVal);
 
+    const osFieldMatch = activeFillingForm.fields.find(isOsOrOvField);
+    const companyFieldMatch = activeFillingForm.fields.find(isCompanyField);
+    const resolvedOsCode =
+      String(
+        (osFieldMatch ? formAnswers[osFieldMatch.id] : '') ||
+          activeFormOsCode ||
+          formAnswers.os_numero ||
+          ''
+      ).trim() || reserveNextSequentialOsCode();
+    const resolvedCompany = String(
+      activeFormCompany ||
+        formAnswers.os_cliente ||
+        (companyFieldMatch ? formAnswers[companyFieldMatch.id] : '') ||
+        ''
+    ).trim();
+
+    const finalAnswers: Record<string, any> = {
+      ...formAnswers,
+      os_numero: resolvedOsCode,
+      ...(resolvedCompany ? { os_cliente: resolvedCompany } : {}),
+    };
+    if (osFieldMatch && !String(finalAnswers[osFieldMatch.id] || '').trim()) {
+      finalAnswers[osFieldMatch.id] = resolvedOsCode;
+    }
+
     const newResponse: FormResponse = {
-      id: createInspectorId('resp'),
+      id: editingResponse ? editingResponse.id : createInspectorId('resp'),
       formId: activeFillingForm.id,
       formName: activeFillingForm.name,
       category: activeFillingForm.category || 'Geral',
-      unit: resolvedRespUnit,
+      unit: editingResponse ? editingResponse.unit : resolvedRespUnit,
       inspectorName: displayUserName,
       inspectorEmail: userEmail,
       inspectorSignature: inspectorSignature,
-      submittedAt: new Date().toISOString(),
-      answers: formAnswers,
+      submittedAt: editingResponse ? editingResponse.submittedAt : new Date().toISOString(),
+      answers: finalAnswers,
       fieldsSnapshot: activeFillingForm.fields,
       attachments: allAttachments,
     };
 
+    if (editingResponse) {
+      const updatedOk = updatePendingFormResponse(newResponse);
+      if (!updatedOk) {
+        toast.error('Este formulário já foi sincronizado com o sistema e não pode mais ser alterado.');
+        setEditingResponse(null);
+        setSignatureModalTarget(null);
+        setActiveFillingForm(null);
+        setActiveFormOrderId(null);
+        setActiveFormOsCode('');
+        setActiveFormCompany('');
+        setActiveTab('preenchidos');
+        return;
+      }
+      setFilledResponses(getFormResponses());
+      setPendingSyncCount(getPendingSyncCount());
+      setPendingBreakdown(getPendingSyncBreakdown());
+      setPendingResponseIds(getPendingResponseIds());
+      setEditingResponse(null);
+      setSignatureModalTarget(null);
+      setActiveFillingForm(null);
+      setActiveFormOrderId(null);
+      setActiveFormOsCode('');
+      setActiveFormCompany('');
+      setActiveTab('preenchidos');
+      toast.success(`Alterações em "${activeFillingForm.name}" salvas na fila! Toque em Sincronizar quando concluir.`);
+      return;
+    }
+
     saveFormResponse(newResponse);
     setFilledResponses(getFormResponses());
     setSubmittedFormIds(prev => prev.includes(activeFillingForm.id) ? prev : [...prev, activeFillingForm.id]);
+
+    // Concluir a O.S. que estava em execução vinculada a este formulário
+    const ordersSnapshot = getServiceOrders();
+    const existingActiveOrder =
+      (activeFormOrderId && ordersSnapshot.find(o => o.id === activeFormOrderId)) ||
+      ordersSnapshot.find(o => o.code.trim().toUpperCase() === resolvedOsCode.toUpperCase());
+
+    let finalGpsTrail = activeTripTrail;
+    let finalKm = activeTripKm;
+    if (finalGpsTrail.length < 2 && existingActiveOrder) {
+      const destCoords = resolveOrderCoordinates(existingActiveOrder.location || resolvedCompany || 'Em campo');
+      const startCoord: [number, number] = [-19.9320, -43.9380];
+      finalGpsTrail = [startCoord, destCoords];
+      finalKm = calculateHaversineKm(startCoord[0], startCoord[1], destCoords[0], destCoords[1]);
+    }
+
+    upsertServiceOrder({
+      id: existingActiveOrder?.id || activeFormOrderId || createInspectorId('os'),
+      code: resolvedOsCode,
+      client: resolvedCompany || existingActiveOrder?.client || 'Em campo',
+      location: existingActiveOrder?.location || 'Em campo',
+      inspector: displayUserName,
+      inspectorEmail: userEmail,
+      type: existingActiveOrder?.type || activeFillingForm.category || activeFillingForm.name,
+      unit: existingActiveOrder?.unit || resolvedRespUnit,
+      status: 'Concluída',
+      date: existingActiveOrder?.date || format(new Date(), 'yyyy-MM-dd'),
+      StartTime: existingActiveOrder?.StartTime || format(new Date(), 'HH:mm'),
+      EndTime: format(new Date(), 'HH:mm'),
+      progress: 100,
+      notes: existingActiveOrder?.notes || `Formulário concluído: ${activeFillingForm.name}`,
+      responseId: newResponse.id,
+      createdAt: existingActiveOrder?.createdAt || new Date().toISOString(),
+      recordedGpsTrail: finalGpsTrail.length >= 2 ? finalGpsTrail : undefined,
+      traveledKm: finalGpsTrail.length >= 2 ? Math.round(finalKm * 10) / 10 : undefined,
+      finishedAt: new Date().toISOString(),
+    });
+    setOrdersList(getServiceOrders());
+
+    setActiveTrackingOrderId(null);
+    setLinkedRouteOrderId(null);
+    setActiveFormOrderId(null);
+    setActiveFormOsCode('');
+    setActiveFormCompany('');
+    setActiveTripTrail([]);
+    setActiveTripKm(0);
+    try {
+      localStorage.removeItem('da_active_tracking_order_id');
+      localStorage.removeItem('da_active_trip_trail');
+      localStorage.removeItem('da_active_trip_km');
+    } catch {}
+
     setSignatureModalTarget(null);
     setActiveFillingForm(null);
     setActiveTab('preenchidos');
-    toast.success(`Formulário "${activeFillingForm.name}" assinado digitalmente e enviado! Baixe o PDF abaixo.`);
+    toast.success(`O.S. ${resolvedOsCode} concluída e salva localmente! Toque em Sincronizar na aba abaixo para enviar.`);
   };
 
   // Pastas (categorias) dos formulários
@@ -1305,24 +1805,25 @@ export default function InspectorMobileApp({
     : publishedForms.filter(f => (f.category || 'Geral') === selectedFolder);
 
   return (
-    <div className="flex justify-center bg-slate-100 min-h-screen">
+    <div className="flex justify-center bg-slate-100 h-full w-full overflow-hidden">
       {/* Container Unificado e Responsivo do Inspetor */}
-      <div className="w-full max-w-3xl bg-slate-50 flex flex-col h-screen shadow-lg md:border-x border-slate-200 overflow-hidden relative">
+      <div className="w-full max-w-3xl bg-slate-50 flex flex-col h-full min-h-0 shadow-lg md:border-x border-slate-200 overflow-hidden relative">
 
         {/* App Header */}
-        <header className="bg-gradient-to-r from-[#0a2e63] via-[#134796] to-[#1d4ed8] text-white px-3.5 sm:px-6 pt-[max(2.1rem,env(safe-area-inset-top))] pb-3.5 shadow-md z-10 shrink-0">
-          <div className="flex justify-between items-center gap-2">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div className="bg-white p-1.5 rounded-xl shadow-sm shrink-0 flex items-center justify-center w-11 h-11">
+        <header className="bg-gradient-to-r from-[#0a2e63] via-[#134796] to-[#1d4ed8] text-white px-3 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-3 shadow-md z-10 shrink-0">
+          <div className="flex justify-between items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+              <div className="bg-white p-1 sm:p-1.5 rounded-xl shadow-sm shrink-0 flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11">
                 <img src={logoTightUrl} alt="D&A Inspeções" className="w-full h-full object-contain" />
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 flex-nowrap">
-                  <span className="text-blue-200 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
-                    D&A Inspeções
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-blue-200 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0">
+                    <span className="sm:hidden">D&amp;A</span>
+                    <span className="hidden sm:inline">D&amp;A Inspeções</span>
                   </span>
                   <span
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border whitespace-nowrap truncate max-w-[125px] sm:max-w-none ${
                       !isOnline
                         ? 'bg-amber-500/20 text-amber-200 border-amber-400/30'
                         : pendingSyncCount > 0
@@ -1331,7 +1832,7 @@ export default function InspectorMobileApp({
                     }`}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full inline-block ${
+                      className={`w-1.5 h-1.5 rounded-full inline-block shrink-0 ${
                         !isOnline
                           ? 'bg-amber-400'
                           : pendingSyncCount > 0
@@ -1339,22 +1840,24 @@ export default function InspectorMobileApp({
                           : 'bg-emerald-400'
                       }`}
                     />
-                    {!isOnline
-                      ? pendingSyncCount > 0
-                        ? `Offline (${pendingSyncCount} na fila)`
-                        : 'Offline (local)'
-                      : pendingSyncCount > 0
-                      ? `Sincronizando (${pendingSyncCount})`
-                      : 'Sincronizado'}
+                    <span className="truncate">
+                      {!isOnline
+                        ? pendingSyncCount > 0
+                          ? `Offline (${pendingSyncCount})`
+                          : 'Modo Offline'
+                        : pendingSyncCount > 0
+                        ? `${pendingSyncCount} na fila`
+                        : 'Sincronizado'}
+                    </span>
                   </span>
                 </div>
-                <h1 className="text-base sm:text-xl font-extrabold truncate leading-tight mt-0.5">
+                <h1 className="text-sm sm:text-xl font-extrabold truncate leading-tight mt-0.5">
                   {displayUserName}
                 </h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               {isApkEnvironment && !disableOnboarding && (
                 <button
                   type="button"
@@ -1362,29 +1865,42 @@ export default function InspectorMobileApp({
                     setOnboardingStep(0);
                     setShowOnboarding(true);
                   }}
-                  className="w-9 h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 sm:w-9 sm:h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
                   title="Instruções de Uso do Aplicativo"
                 >
-                  <HelpCircle size={16} />
+                  <HelpCircle size={15} />
                 </button>
               )}
               <button
                 type="button"
+                data-testid="btn-minha-assinatura"
                 onClick={() => {
-                  setServerUrlInput(getSyncServerUrl());
-                  setShowServerModal(true);
+                  setRegisterSignatureDraft(savedSignature || inspectorSignature || '');
+                  setShowSignatureRegisterModal(true);
                 }}
-                className="w-9 h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
-                title="Conexão com a Central (IP/Servidor)"
+                className="relative w-8 h-8 sm:w-9 sm:h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
+                title={savedSignature ? 'Minha Assinatura Cadastrada (Toque para editar)' : 'Cadastrar Minha Assinatura Padrão'}
               >
-                <Wifi size={15} />
+                <Edit3 size={14} />
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-[#0a2e63] ${
+                    savedSignature ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
               </button>
               <button 
+                type="button"
                 onClick={handleManualSync} 
-                className="w-9 h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer" 
-                title="Sincronizar com Sistema"
+                disabled={isSyncing}
+                className="relative w-8 h-8 sm:w-9 sm:h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer" 
+                title={pendingSyncCount > 0 ? `Sincronizar ${pendingSyncCount} item(ns) com o Sistema` : 'Sincronizar com Sistema'}
               >
-                <RefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
+                <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
+                {pendingSyncCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-400 text-[#03132b] text-[8.5px] font-black flex items-center justify-center shadow">
+                    {pendingSyncCount > 99 ? '99+' : pendingSyncCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -1394,25 +1910,104 @@ export default function InspectorMobileApp({
                   setPasswordChangeError('');
                   setShowChangePasswordModal(true);
                 }}
-                className="w-9 h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 sm:w-9 sm:h-9 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors flex items-center justify-center cursor-pointer"
                 title="Alterar Minha Senha"
               >
-                <Key size={15} />
+                <Key size={14} />
               </button>
               <button
                 onClick={onLogout}
-                className="h-9 px-2.5 bg-white/15 hover:bg-red-600/80 text-white rounded-xl transition-colors flex items-center gap-1 text-xs font-bold cursor-pointer"
+                className="h-8 sm:h-9 px-2 sm:px-2.5 bg-white/15 hover:bg-red-600/80 text-white rounded-xl transition-colors flex items-center gap-1 text-[11px] sm:text-xs font-bold cursor-pointer"
                 title="Sair do Sistema"
               >
-                <LogOut size={15} />
+                <LogOut size={14} />
                 <span>Sair</span>
               </button>
             </div>
           </div>
         </header>
 
+        {/* Barra Dedicada de Sincronização Manual & Modo Offline */}
+        <div
+          data-testid="inspector-sync-bar"
+          className={`px-4 py-2.5 border-b flex items-center justify-between gap-2.5 shrink-0 transition-colors ${
+            !isOnline
+              ? 'bg-amber-50 border-amber-200 text-amber-950'
+              : pendingSyncCount > 0
+              ? 'bg-blue-50 border-blue-200 text-slate-900'
+              : 'bg-slate-50 border-slate-200 text-slate-800'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                !isOnline
+                  ? 'bg-amber-100 text-amber-700'
+                  : pendingSyncCount > 0
+                  ? 'bg-[#0066cc] text-white shadow-xs'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              {!isOnline ? (
+                <WifiOff size={15} />
+              ) : pendingSyncCount > 0 ? (
+                <UploadCloud size={15} />
+              ) : (
+                <CheckCircle size={15} />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-black leading-tight truncate">
+                {!isOnline
+                  ? 'Sem internet • Modo Offline ativo'
+                  : pendingSyncCount > 0
+                  ? `Faltam ${pendingSyncCount} ${pendingSyncCount === 1 ? 'item' : 'itens'} para sincronizar`
+                  : 'Tudo sincronizado com a Central'}
+              </p>
+              <p className="text-[10px] font-medium text-slate-600 truncate mt-0.5">
+                {!isOnline
+                  ? pendingSyncCount > 0
+                    ? `${pendingSyncCount} salvo(s) no aparelho aguardando sinal`
+                    : 'Você pode preencher normalmente sem internet'
+                  : pendingSyncCount > 0
+                  ? 'Toque em Sincronizar ao lado quando concluir'
+                  : 'Dados leves em campo • mapa e rotas online'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="btn-sincronizar-agora"
+            onClick={handleManualSync}
+            disabled={isSyncing}
+            className={`px-3 py-2 rounded-xl text-[11px] font-black flex items-center gap-1.5 shrink-0 transition-all cursor-pointer active:scale-95 ${
+              isSyncing
+                ? 'bg-slate-300 text-slate-700 cursor-wait'
+                : !isOnline
+                ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
+                : pendingSyncCount > 0
+                ? 'bg-[#0066cc] hover:bg-blue-700 text-white shadow-md shadow-blue-200'
+                : 'bg-white hover:bg-slate-100 text-[#0a2e63] border border-slate-300 shadow-2xs'
+            }`}
+          >
+            <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
+            <span>{isSyncing ? 'Enviando...' : 'Sincronizar'}</span>
+            {pendingSyncCount > 0 && !isSyncing && (
+              <span
+                data-testid="sync-pending-badge"
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                  !isOnline ? 'bg-white/25 text-white' : 'bg-white text-[#0066cc]'
+                }`}
+              >
+                {pendingSyncCount}
+              </span>
+            )}
+          </button>
+        </div>
+
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto px-5 py-6 pb-24 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 px-4 sm:px-5 py-5 pb-24 custom-scrollbar">
           
           {/* 1. TELA DE PREENCHIMENTO DO FORMULÁRIO DINÂMICO (ESTILO GOOGLE FORMS) */}
           {activeFillingForm !== null ? (
@@ -1420,8 +2015,8 @@ export default function InspectorMobileApp({
               {/* Top Navigation */}
               <div className="flex items-center justify-between pb-3 border-b border-gray-200">
                 <button 
-                  onClick={() => setActiveFillingForm(null)} 
-                  className="flex items-center text-xs font-bold text-gray-600 hover:text-gray-900 bg-white p-2 rounded-xl shadow-sm border border-gray-200"
+                  onClick={() => { setActiveFillingForm(null); setEditingResponse(null); setActiveFormOrderId(null); setActiveFormOsCode(''); setActiveFormCompany(''); }} 
+                  className="flex items-center text-xs font-bold text-gray-600 hover:text-gray-900 bg-white p-2 rounded-xl shadow-sm border border-gray-200 cursor-pointer"
                 >
                   <ArrowLeft size={16} className="mr-1.5" /> Voltar
                 </button>
@@ -1429,6 +2024,75 @@ export default function InspectorMobileApp({
                   {activeFillingForm.category || 'Formulário'}
                 </span>
               </div>
+
+              {/* Banner O.S. / O.V. Automática em Execução */}
+              <div
+                data-testid="active-form-os-banner"
+                className="bg-gradient-to-r from-[#03132b] to-[#0a2e63] text-white rounded-2xl p-3.5 shadow-md border border-blue-900/40 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200 block">
+                      O.S. / O.V. Automática
+                    </span>
+                    <span data-testid="active-form-os-code" className="text-base font-black tracking-tight font-mono text-white">
+                      {activeFormOsCode || peekNextSequentialOsCode()}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    {editingResponse ? 'Em Edição' : 'Em Execução'}
+                  </span>
+                </div>
+
+                <div className="pt-2 border-t border-white/10">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-blue-200 block mb-1">
+                    Empresa / Cliente Vinculada
+                  </label>
+                  {clientsList.length > 0 ? (
+                    <select
+                      data-testid="active-form-company-select"
+                      value={clientsList.some(c => c.companyName === activeFormCompany) ? activeFormCompany : (activeFormCompany ? '__custom__' : '')}
+                      onChange={e => {
+                        if (e.target.value !== '__custom__') {
+                          handleActiveFormCompanyChange(e.target.value);
+                        }
+                      }}
+                      className="w-full bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    >
+                      <option value="" className="text-gray-900">Selecione a empresa (opcional)...</option>
+                      {clientsList.map(c => (
+                        <option key={c.id} value={c.companyName} className="text-gray-900">
+                          {c.companyName}
+                        </option>
+                      ))}
+                      {activeFormCompany && !clientsList.some(c => c.companyName === activeFormCompany) && (
+                        <option value="__custom__" className="text-gray-900">{activeFormCompany}</option>
+                      )}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={activeFormCompany}
+                      onChange={e => handleActiveFormCompanyChange(e.target.value)}
+                      placeholder="Empresa / Cliente da inspeção..."
+                      className="w-full bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-xs font-bold text-white placeholder-blue-200/70 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {editingResponse && (
+                <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3 flex items-center gap-2.5 text-xs">
+                  <Edit3 size={16} className="text-amber-700 shrink-0" />
+                  <div>
+                    <p className="font-black leading-tight">Modo Edição (Antes da Sincronização)</p>
+                    <p className="text-[11px] text-amber-800 mt-0.5">
+                      Você reabriu este formulário antes de sincronizar. Ajuste o que precisar e salve abaixo.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Form Title Card */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
@@ -1467,13 +2131,35 @@ export default function InspectorMobileApp({
 
                     {/* TEXT */}
                     {field.type === 'text' && (
-                      <input
-                        type="text"
-                        placeholder={field.placeholder || "Sua resposta..."}
-                        value={formAnswers[field.id] || ''}
-                        onChange={e => setFormAnswers({ ...formAnswers, [field.id]: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs font-semibold text-gray-800 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                      />
+                      <div className="space-y-1.5">
+                        {isOsOrOvField(field) && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                              O.S./O.V. gerada automaticamente na ordem
+                            </span>
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          placeholder={field.placeholder || "Sua resposta..."}
+                          value={formAnswers[field.id] || ''}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setFormAnswers({ ...formAnswers, [field.id]: val });
+                            if (isCompanyField(field)) {
+                              setActiveFormCompany(val);
+                            }
+                            if (isOsOrOvField(field)) {
+                              setActiveFormOsCode(val);
+                            }
+                          }}
+                          className={`w-full border rounded-xl p-3 text-xs font-semibold focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                            isOsOrOvField(field)
+                              ? 'bg-blue-50/60 border-blue-200 text-blue-950 font-mono font-bold'
+                              : 'bg-gray-50 border-gray-200 text-gray-800'
+                          }`}
+                        />
+                      </div>
                     )}
 
                     {/* TEXTAREA */}
@@ -1622,11 +2308,28 @@ export default function InspectorMobileApp({
                           <div className="grid grid-cols-2 gap-2 pt-1">
                             {(formAttachments[field.id] || []).map((file, i) => (
                               <div key={i} className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100">
-                                <img src={file.url} alt={file.name} className="w-full h-20 object-cover" />
+                                <img src={file.url} alt={file.name} className="w-full h-24 object-cover" />
+                                <button
+                                  type="button"
+                                  data-testid={`btn-draw-form-photo-${i}`}
+                                  onClick={() =>
+                                    setAnnotatingPhoto({
+                                      target: 'form',
+                                      fieldId: field.id,
+                                      index: i,
+                                      name: file.name,
+                                      url: file.url,
+                                    })
+                                  }
+                                  className="absolute top-1 left-1 bg-[#0a2e63]/85 hover:bg-blue-700 text-white px-2 py-1 rounded-full text-[9px] font-extrabold flex items-center gap-1 shadow cursor-pointer"
+                                  title="Desenhar / marcar na foto"
+                                >
+                                  <Edit3 size={9} /> Desenhar
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveAttachment(field.id, i)}
-                                  className="absolute top-1 right-1 bg-black/60 hover:bg-red-600 text-white p-1 rounded-full transition-colors"
+                                  className="absolute top-1 right-1 bg-black/60 hover:bg-red-600 text-white p-1 rounded-full transition-colors cursor-pointer"
                                 >
                                   <X size={10} />
                                 </button>
@@ -1743,7 +2446,7 @@ export default function InspectorMobileApp({
                 className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm py-4 rounded-xl shadow-lg shadow-emerald-200 transition-all flex items-center justify-center mt-6 cursor-pointer"
               >
                 <CheckCircle size={18} className="mr-2" />
-                Assinar, Finalizar e Enviar Formulário
+                {editingResponse ? 'Salvar Alterações no Formulário' : 'Assinar, Finalizar e Salvar'}
               </button>
             </div>
           ) : activeFormId !== null ? (
@@ -1753,7 +2456,7 @@ export default function InspectorMobileApp({
                 <div className="flex items-center">
                   <button
                     type="button"
-                    onClick={() => setActiveFormId(null)}
+                    onClick={() => { setActiveFormId(null); setEditingResponse(null); }}
                     className="mr-3 p-2 bg-white border border-gray-200 rounded-xl hover:bg-gray-100 shadow-2xs cursor-pointer"
                   >
                     <ArrowLeft size={16} />
@@ -1973,11 +2676,27 @@ export default function InspectorMobileApp({
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         {osPhotos.map((p, idx) => (
                           <div key={idx} className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100">
-                            <img src={p.url} alt={p.name} className="w-full h-20 object-cover" />
+                            <img src={p.url} alt={p.name} className="w-full h-24 object-cover" />
+                            <button
+                              type="button"
+                              data-testid={`btn-draw-os-photo-${idx}`}
+                              onClick={() =>
+                                setAnnotatingPhoto({
+                                  target: 'os',
+                                  index: idx,
+                                  name: p.name,
+                                  url: p.url,
+                                })
+                              }
+                              className="absolute top-1 left-1 bg-[#0a2e63]/85 hover:bg-blue-700 text-white px-2 py-1 rounded-full text-[9px] font-extrabold flex items-center gap-1 shadow cursor-pointer"
+                              title="Desenhar / marcar na foto"
+                            >
+                              <Edit3 size={9} /> Desenhar
+                            </button>
                             <button
                               type="button"
                               onClick={() => setOsPhotos(prev => prev.filter((_, i) => i !== idx))}
-                              className="absolute top-1 right-1 bg-black/60 hover:bg-red-600 text-white p-1 rounded-full"
+                              className="absolute top-1 right-1 bg-black/60 hover:bg-red-600 text-white p-1 rounded-full cursor-pointer"
                             >
                               <X size={10} />
                             </button>
@@ -2002,7 +2721,7 @@ export default function InspectorMobileApp({
                   className="w-full bg-emerald-600 text-white font-extrabold text-sm py-4 rounded-xl shadow-lg shadow-emerald-200 hover:bg-emerald-700 transition-colors flex items-center justify-center mt-4 cursor-pointer"
                 >
                   <CheckCircle size={18} className="mr-2" />
-                  Assinar e Enviar Ordem de Serviço
+                  {editingResponse ? 'Salvar Alterações da O.S.' : 'Assinar e Salvar Ordem de Serviço'}
                 </button>
 
               </div>
@@ -2022,7 +2741,7 @@ export default function InspectorMobileApp({
                   </div>
                   <div className="text-left">
                     <span className="text-xs font-black block leading-tight">+ Nova O.S. em Campo</span>
-                    <span className="text-[11px] text-blue-100 block">Iniciar atendimento avulso agora</span>
+                    <span className="text-[11px] text-blue-100 block">Próxima automática: {peekNextSequentialOsCode()}</span>
                   </div>
                 </div>
                 <ChevronRight size={18} className="text-white/80" />
@@ -2264,6 +2983,21 @@ export default function InspectorMobileApp({
                                 <CheckCircle size={14} className="mr-2 shrink-0 text-amber-600" />
                                 Atendimento em andamento no cliente
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setLinkedRouteOrderId(order.id);
+                                  setActiveTrackingOrderId(order.id);
+                                  setActiveFillingForm(null);
+                                  setActiveFormId(null);
+                                  setActiveTab('formularios');
+                                  toast.success(`O.S. ${order.code} (${order.client}) vinculada! Escolha o formulário.`);
+                                }}
+                                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm py-2.5 rounded-xl transition-colors flex justify-center items-center shadow-sm cursor-pointer"
+                              >
+                                <FilePlus size={15} className="mr-2" />
+                                Abrir Formulário desta O.S.
+                              </button>
                               <button 
                                 onClick={() => handleOpenOsForm(order)}
                                 className="w-full bg-white border-2 border-blue-600 text-blue-700 font-bold text-xs sm:text-sm py-2.5 rounded-xl hover:bg-blue-50 transition-colors flex justify-center items-center cursor-pointer"
@@ -2305,6 +3039,50 @@ export default function InspectorMobileApp({
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">Modelos criados pelo gestor prontos para preenchimento em campo.</p>
               </div>
+
+              {activeLinkedRouteOrder ? (
+                <div
+                  data-testid="forms-linked-route-banner"
+                  className="bg-blue-50 border border-blue-200 rounded-2xl p-3 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">
+                      Rota / O.S. do Gestor Vinculada
+                    </span>
+                    <p className="text-xs font-black text-blue-950 truncate">
+                      {activeLinkedRouteOrder.code} • {activeLinkedRouteOrder.client}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLinkedRouteOrderId(null);
+                      setActiveTrackingOrderId(null);
+                      toast('Desvinculado! O próximo formulário abrirá nova O.S. sequencial.', { icon: '🔢' });
+                    }}
+                    className="shrink-0 text-[10px] font-extrabold text-blue-700 bg-white border border-blue-200 hover:bg-blue-100 px-2.5 py-1.5 rounded-xl cursor-pointer"
+                  >
+                    Nova O.S.
+                  </button>
+                </div>
+              ) : (
+                <div
+                  data-testid="forms-next-os-banner"
+                  className="bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Próxima O.S. / O.V. Automática
+                    </span>
+                    <span className="text-xs font-black font-mono text-slate-900">
+                      {peekNextSequentialOsCode()}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                    Sequência automática ativa
+                  </span>
+                </div>
+              )}
 
               {/* Pastas (Folders) Pills */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
@@ -2394,10 +3172,10 @@ export default function InspectorMobileApp({
                 <div>
                   <h2 className="text-lg font-extrabold text-gray-800">Formulários Preenchidos</h2>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Visualize e baixe em PDF todos os formulários que você já preencheu.
+                    Edite, reabra ou apague envios pendentes antes de sincronizar. Depois de sincronizados ficam bloqueados.
                   </p>
                 </div>
-                <span className="bg-emerald-100 text-emerald-700 text-xs font-extrabold px-3 py-1 rounded-full">
+                <span className="bg-emerald-100 text-emerald-700 text-xs font-extrabold px-3 py-1 rounded-full shrink-0">
                   {filledResponses.length} {filledResponses.length === 1 ? 'envio' : 'envios'}
                 </span>
               </div>
@@ -2407,7 +3185,7 @@ export default function InspectorMobileApp({
                   <FileText size={32} className="mx-auto text-gray-300" />
                   <p className="text-sm font-bold text-gray-700">Nenhum formulário preenchido ainda</p>
                   <p className="text-xs text-gray-400">
-                    Vá até a aba "Formulários", preencha uma inspeção e ela aparecerá aqui pronta para baixar em PDF.
+                    Vá até a aba "Formulários", preencha uma inspeção e ela aparecerá aqui pronta para revisar e baixar em PDF.
                   </p>
                   <button
                     onClick={() => setActiveTab('formularios')}
@@ -2421,8 +3199,10 @@ export default function InspectorMobileApp({
                   {filledResponses.map(resp => {
                     const answersCount = Object.keys(resp.answers || {}).length;
                     const attachCount = (resp.attachments || []).length;
+                    const isPending = pendingResponseIds.has(resp.id);
+
                     return (
-                      <div key={resp.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-3">
+                      <div key={resp.id} data-testid={`response-card-${resp.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-3">
                         <div className="flex justify-between items-start gap-2">
                           <div className="min-w-0">
                             <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 mb-1">
@@ -2433,27 +3213,67 @@ export default function InspectorMobileApp({
                               Preenchido em {formatSafeDate(resp.submittedAt, "dd/MM/yyyy 'às' HH:mm")} • {resp.inspectorName}
                             </p>
                           </div>
-                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 flex items-center">
-                            <CheckCircle size={11} className="mr-1" /> Sincronizado
-                          </span>
+                          {isPending ? (
+                            <span
+                              data-testid="response-status-pending"
+                              className="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 flex items-center gap-1"
+                            >
+                              <Clock size={11} /> Na fila
+                            </span>
+                          ) : (
+                            <span
+                              data-testid="response-status-synced"
+                              className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 flex items-center gap-1"
+                            >
+                              <Lock size={11} /> Sincronizado
+                            </span>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-3 text-[11px] text-gray-500 bg-gray-50 px-3 py-2 rounded-xl">
-                          <span><strong>{answersCount}</strong> campo(s) respondido(s)</span>
-                          <span>•</span>
-                          <span><strong>{attachCount}</strong> mídia(s) / anexo(s)</span>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500 bg-gray-50 px-3 py-2 rounded-xl">
+                          <div className="flex items-center gap-2">
+                            <span><strong>{answersCount}</strong> campo(s)</span>
+                            <span>•</span>
+                            <span><strong>{attachCount}</strong> anexo(s)</span>
+                          </div>
+                          {!isPending && (
+                            <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1">
+                              <Lock size={10} /> Bloqueado
+                            </span>
+                          )}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 pt-1">
+                        {isPending && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              data-testid={`btn-reopen-${resp.id}`}
+                              onClick={() => handleReopenPendingResponse(resp)}
+                              className="py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Edit3 size={13} /> Reabrir / Editar
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`btn-delete-${resp.id}`}
+                              onClick={() => setDeletingResponseConfirm(resp)}
+                              className="py-2 px-3 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Trash2 size={13} /> Apagar
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
                           <button
                             onClick={() => setViewingResponse(resp)}
-                            className="py-2.5 px-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs rounded-xl transition-colors flex items-center justify-center"
+                            className="py-2.5 px-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs rounded-xl transition-colors flex items-center justify-center cursor-pointer"
                           >
                             <Eye size={14} className="mr-1.5" /> Ver Respostas
                           </button>
                           <button
                             onClick={() => handleDownloadFormPDF(resp)}
-                            className="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center justify-center shadow-sm"
+                            className="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center justify-center shadow-sm cursor-pointer"
                           >
                             <Download size={14} className="mr-1.5" /> Baixar PDF
                           </button>
@@ -2485,15 +3305,12 @@ export default function InspectorMobileApp({
 
                       {(() => {
                         const formDef = getForms().find(f => f.id === viewingResponse.formId);
-                        const fields = viewingResponse.fieldsSnapshot || formDef?.fields || [];
-                        const labelMap = new Map<string, string>();
-                        fields.forEach(f => labelMap.set(f.id, f.label));
-
-                        return Object.entries(viewingResponse.answers || {}).map(([fId, val]) => (
-                          <div key={fId} className="bg-white border border-gray-100 rounded-xl p-3 shadow-2xs">
-                            <p className="text-[11px] font-bold text-gray-400 uppercase">{labelMap.get(fId) || fId}</p>
-                            <p className="text-sm font-bold text-gray-800 mt-0.5">
-                              {Array.isArray(val) ? val.join(', ') : String(val || '—')}
+                        const entries = buildResponseReadableEntries(viewingResponse, formDef?.fields || []);
+                        return entries.map((entry, idx) => (
+                          <div key={`${entry.label}_${idx}`} className="bg-white border border-gray-100 rounded-xl p-3 shadow-2xs">
+                            <p className="text-[11px] font-bold text-gray-400 uppercase">{entry.label}</p>
+                            <p className="text-sm font-bold text-gray-800 mt-0.5 break-words">
+                              {entry.value || '—'}
                             </p>
                           </div>
                         ));
@@ -2549,7 +3366,7 @@ export default function InspectorMobileApp({
                 </div>
               )}
             </div>
-          ) : (
+          ) : activeTab === 'gastos' ? (
             /* 6. ABA GASTOS (COMBUSTÍVEL, ALIMENTAÇÃO, HOTEL) */
             <div className="space-y-5 animate-[fadeIn_0.2s_ease-out]">
               <div>
@@ -2748,67 +3565,346 @@ export default function InspectorMobileApp({
                 </div>
               )}
             </div>
-          )}
+          ) : null}
+
+          {/* 7. TELA DEDICADA DE SINCRONIZAÇÃO COM ETAPAS EM TEMPO REAL */}
+          {activeFillingForm === null && activeFormId === null && activeTab === 'sincronizacao' && (() => {
+            const stageIcon = (stage: SyncStageKey) => {
+              if (stage === 'boletins') return <FileText size={16} />;
+              if (stage === 'ordens') return <MapPin size={16} />;
+              if (stage === 'combustivel') return <Truck size={16} />;
+              if (stage === 'alimentacao') return <Coffee size={16} />;
+              if (stage === 'hotel') return <Home size={16} />;
+              return <RefreshCw size={16} />;
+            };
+
+            const defaultStages: SyncStageProgress[] = [
+              {
+                stage: 'boletins',
+                label: 'Boletins, Laudos e Fotos',
+                activeLabel: pendingBreakdown.boletins > 0
+                  ? `${pendingBreakdown.boletins} boletim(ns) aguardando envio`
+                  : 'Nenhum boletim pendente',
+                status: pendingBreakdown.boletins > 0 ? 'pending' : 'skipped',
+                count: pendingBreakdown.boletins,
+              },
+              {
+                stage: 'ordens',
+                label: 'Ordens de Serviço e Rotas GPS',
+                activeLabel: pendingBreakdown.ordens > 0
+                  ? `${pendingBreakdown.ordens} O.S. aguardando envio`
+                  : 'Nenhuma O.S. pendente',
+                status: pendingBreakdown.ordens > 0 ? 'pending' : 'skipped',
+                count: pendingBreakdown.ordens,
+              },
+              {
+                stage: 'combustivel',
+                label: 'Combustível',
+                activeLabel: pendingBreakdown.combustivel > 0
+                  ? `${pendingBreakdown.combustivel} abastecimento(s) aguardando envio`
+                  : 'Nenhum gasto de combustível pendente',
+                status: pendingBreakdown.combustivel > 0 ? 'pending' : 'skipped',
+                count: pendingBreakdown.combustivel,
+              },
+              {
+                stage: 'alimentacao',
+                label: 'Alimentação',
+                activeLabel: pendingBreakdown.alimentacao > 0
+                  ? `${pendingBreakdown.alimentacao} refeição(ões) aguardando envio`
+                  : 'Nenhum gasto de alimentação pendente',
+                status: pendingBreakdown.alimentacao > 0 ? 'pending' : 'skipped',
+                count: pendingBreakdown.alimentacao,
+              },
+              {
+                stage: 'hotel',
+                label: 'Hotel / Hospedagem',
+                activeLabel: pendingBreakdown.hotel > 0
+                  ? `${pendingBreakdown.hotel} hospedagem(ns) aguardando envio`
+                  : 'Nenhum gasto de hotel pendente',
+                status: pendingBreakdown.hotel > 0 ? 'pending' : 'skipped',
+                count: pendingBreakdown.hotel,
+              },
+              {
+                stage: 'atualizacoes',
+                label: 'Atualizações da Central Web',
+                activeLabel: lastSyncedAt
+                  ? `Última verificação às ${lastSyncedAt}`
+                  : 'Toque em Sincronizar para atualizar O.S. e formulários',
+                status: lastSyncedAt ? 'done' : 'pending',
+                count: 1,
+              },
+            ];
+
+            const displayedStages =
+              syncStages.length > 0 && (isSyncing || pendingBreakdown.total === 0)
+                ? syncStages
+                : defaultStages;
+
+            return (
+              <div className="space-y-4 animate-[fadeIn_0.2s_ease-out]">
+                {/* Resumo Principal */}
+                <div className="bg-gradient-to-br from-[#03132b] via-[#0a2e63] to-[#134796] text-white rounded-2xl p-4 shadow-lg border border-blue-900/40">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide border ${
+                          !isOnline
+                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/30'
+                            : pendingBreakdown.total > 0
+                            ? 'bg-sky-500/20 text-sky-200 border-sky-400/30'
+                            : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            !isOnline ? 'bg-amber-400' : pendingBreakdown.total > 0 ? 'bg-sky-400 animate-pulse' : 'bg-emerald-400'
+                          }`}
+                        />
+                        {!isOnline ? 'Sem Internet • Modo Offline' : pendingBreakdown.total > 0 ? 'Aguardando Sincronização' : 'Sistema Atualizado'}
+                      </span>
+                      <h2 className="text-lg font-black mt-2 leading-tight">Central de Sincronização</h2>
+                      <p className="text-xs text-blue-100/85 mt-1 leading-relaxed">
+                        {!isOnline
+                          ? 'Você pode finalizar inspeções, formulários e despesas normalmente. Tudo fica salvo aqui no aparelho.'
+                          : pendingBreakdown.total > 0
+                          ? `Faltam ${pendingBreakdown.total} ${pendingBreakdown.total === 1 ? 'item' : 'itens'} salvos no aparelho para enviar ao sistema.`
+                          : 'Nenhum envio pendente. Toque abaixo quando quiser buscar novidades da Central.'}
+                      </p>
+                    </div>
+                    <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+                      {!isOnline ? <WifiOff size={20} className="text-amber-300" /> : <UploadCloud size={20} className="text-sky-200" />}
+                    </div>
+                  </div>
+
+                  {lastSyncedAt && (
+                    <p className="text-[10px] font-bold text-blue-200/80 mt-2.5">
+                      Última sincronização concluída às {lastSyncedAt}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="tab-btn-sincronizar"
+                    onClick={handleManualSync}
+                    disabled={isSyncing}
+                    className={`w-full mt-3.5 py-3 px-4 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98] ${
+                      isSyncing
+                        ? 'bg-white/20 text-white cursor-wait'
+                        : !isOnline
+                        ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-md'
+                        : 'bg-white hover:bg-blue-50 text-[#0a2e63] shadow-md'
+                    }`}
+                  >
+                    <RefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
+                    <span>
+                      {isSyncing
+                        ? 'Sincronizando Etapas...'
+                        : !isOnline
+                        ? 'Verificar Conexão e Fila Offline'
+                        : pendingBreakdown.total > 0
+                        ? `Sincronizar Agora (${pendingBreakdown.total} pendente${pendingBreakdown.total > 1 ? 's' : ''})`
+                        : 'Sincronizar e Buscar Novidades'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Etapas em Tempo Real */}
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                      Etapas da Sincronização
+                    </h3>
+                    <span className="text-[10px] font-bold text-slate-500">
+                      {isSyncing ? 'Em andamento...' : pendingBreakdown.total > 0 ? `${pendingBreakdown.total} na fila` : 'Em dia'}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100" data-testid="sync-stages-list">
+                    {displayedStages.map((st) => {
+                      const badge =
+                        st.status === 'running' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-700 shrink-0">
+                            <RefreshCw size={10} className="animate-spin" />
+                            Sincronizando
+                          </span>
+                        ) : st.status === 'done' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 shrink-0">
+                            <CheckCircle size={10} />
+                            Concluído
+                          </span>
+                        ) : st.status === 'error' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-700 shrink-0">
+                            Erro
+                          </span>
+                        ) : st.status === 'pending' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 shrink-0">
+                            <Clock size={10} />
+                            {st.stage === 'atualizacoes' ? 'Pronto' : `${st.count} pendente${st.count > 1 ? 's' : ''}`}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 shrink-0">
+                            Em dia
+                          </span>
+                        );
+
+                      return (
+                        <div
+                          key={st.stage}
+                          data-testid={`sync-stage-${st.stage}`}
+                          className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                            st.status === 'running' ? 'bg-blue-50/70' : ''
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                st.status === 'running'
+                                  ? 'bg-[#0066cc] text-white'
+                                  : st.status === 'done'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : st.status === 'error'
+                                  ? 'bg-red-100 text-red-600'
+                                  : st.status === 'pending'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-slate-100 text-slate-400'
+                              }`}
+                            >
+                              {stageIcon(st.stage)}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold text-slate-800 truncate">{st.label}</p>
+                              <p
+                                className={`text-[11px] truncate mt-0.5 ${
+                                  st.status === 'running'
+                                    ? 'font-bold text-[#0066cc]'
+                                    : st.status === 'done'
+                                    ? 'font-semibold text-emerald-700'
+                                    : st.status === 'error'
+                                    ? 'font-semibold text-red-600'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {st.activeLabel}
+                              </p>
+                            </div>
+                          </div>
+                          {badge}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Lista de Itens Salvos Localmente Aguardando Envio */}
+                {pendingBreakdown.items.length > 0 && (
+                  <div className="bg-white rounded-2xl border border-amber-200 shadow-xs overflow-hidden">
+                    <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+                      <h3 className="text-xs font-black text-amber-900">
+                        Itens Aguardando Envio ({pendingBreakdown.items.length})
+                      </h3>
+                      <span className="text-[10px] font-bold text-amber-700">Salvos no aparelho</span>
+                    </div>
+                    <div className="divide-y divide-amber-100 max-h-60 overflow-y-auto">
+                      {pendingBreakdown.items.map(item => {
+                        const matchedResp = item.stage === 'boletins'
+                          ? filledResponses.find(r => `resp_${r.id}` === item.id)
+                          : undefined;
+                        return (
+                          <div key={item.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-800 truncate">{item.title}</p>
+                              <p className="text-[11px] text-slate-500 truncate">{item.subtitle}</p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {matchedResp && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleReopenPendingResponse(matchedResp)}
+                                  className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                                >
+                                  Reabrir
+                                </button>
+                              )}
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 shrink-0">
+                                Na fila
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
-        {/* Bottom Navigation (5 abas: Inspeções, Formulários, Lente D&A, Preenchidos, Gastos) */}
-        <div className="absolute bottom-0 w-full bg-white border-t border-gray-200 flex justify-around items-center pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 px-2 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.1)] z-20">
+        {/* Bottom Navigation (5 abas limpas: Inspeções, Formulários, Preenchidos, Gastos, Sincronização) */}
+        <div className="absolute bottom-0 w-full bg-white border-t border-gray-200 grid grid-cols-5 items-center pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 px-1 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.1)] z-20">
           <button 
-            onClick={() => { setActiveTab('rota'); setActiveFillingForm(null); setActiveFormId(null); syncFromServer(); }}
-            className={`flex flex-col items-center p-1.5 transition-colors ${activeTab === 'rota' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
+            onClick={() => { setActiveTab('rota'); setActiveFillingForm(null); setActiveFormId(null); setEditingResponse(null); }}
+            className={`flex flex-col items-center justify-center py-1 px-0.5 transition-colors ${activeTab === 'rota' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
           >
-            <MapPin size={20} className={activeTab === 'rota' ? 'fill-blue-50' : ''} />
-            <span className="text-[9px] font-bold mt-1">Inspeções</span>
+            <MapPin size={19} className={activeTab === 'rota' ? 'fill-blue-50' : ''} />
+            <span className="text-[9px] font-bold mt-1 whitespace-nowrap">Inspeções</span>
           </button>
 
           <button 
-            onClick={() => { setActiveTab('formularios'); setActiveFillingForm(null); setActiveFormId(null); syncFromServer(); }}
-            className={`flex flex-col items-center p-1.5 transition-colors ${activeTab === 'formularios' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
+            onClick={() => { setActiveTab('formularios'); setActiveFillingForm(null); setActiveFormId(null); setEditingResponse(null); }}
+            className={`flex flex-col items-center justify-center py-1 px-0.5 transition-colors ${activeTab === 'formularios' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
           >
             <div className="relative">
-              <Folder size={20} className={activeTab === 'formularios' ? 'fill-blue-50' : ''} />
+              <Folder size={19} className={activeTab === 'formularios' ? 'fill-blue-50' : ''} />
               {activeTab !== 'formularios' && publishedForms.length > 0 && (
-                <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 bg-blue-600 rounded-full border-2 border-white" />
+                <span className="absolute -top-1 -right-1.5 w-2 h-2 bg-blue-600 rounded-full border border-white" />
               )}
             </div>
-            <span className="text-[9px] font-bold mt-1">Formulários</span>
+            <span className="text-[9px] font-bold mt-1 whitespace-nowrap">Formulários</span>
           </button>
-          
-          <label className="flex flex-col items-center p-1.5 text-gray-400 hover:text-gray-600 transition-colors cursor-pointer">
-            <input 
-              type="file" 
-              accept="image/*" 
-              capture="environment" 
-              className="hidden" 
-              onChange={handleLenteCapture}
-            />
-            <div className="w-11 h-11 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-lg -mt-6 mb-0.5 border-4 border-gray-50">
-              <Camera size={18} />
-            </div>
-            <span className="text-[9px] font-bold">Lente D&A</span>
-          </label>
 
           <button 
-            onClick={() => { setActiveTab('preenchidos'); setActiveFillingForm(null); setActiveFormId(null); }}
-            className={`flex flex-col items-center p-1.5 transition-colors ${activeTab === 'preenchidos' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
+            onClick={() => { setActiveTab('preenchidos'); setActiveFillingForm(null); setActiveFormId(null); setEditingResponse(null); }}
+            className={`flex flex-col items-center justify-center py-1 px-0.5 transition-colors ${activeTab === 'preenchidos' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
           >
             <div className="relative">
-              <Download size={20} />
+              <Download size={19} />
               {filledResponses.length > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-emerald-600 text-white text-[8px] font-black px-1 rounded-full">
+                <span className="absolute -top-1.5 -right-2 bg-emerald-600 text-white text-[8px] font-black px-1 rounded-full leading-tight">
                   {filledResponses.length}
                 </span>
               )}
             </div>
-            <span className="text-[9px] font-bold mt-1">Preenchidos</span>
+            <span className="text-[9px] font-bold mt-1 whitespace-nowrap">Preenchidos</span>
           </button>
 
           <button 
-            onClick={() => { setActiveTab('gastos'); setActiveFillingForm(null); setActiveFormId(null); }}
-            className={`flex flex-col items-center p-1.5 transition-colors ${activeTab === 'gastos' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
+            onClick={() => { setActiveTab('gastos'); setActiveFillingForm(null); setActiveFormId(null); setEditingResponse(null); }}
+            className={`flex flex-col items-center justify-center py-1 px-0.5 transition-colors ${activeTab === 'gastos' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
           >
-            <DollarSign size={20} className={activeTab === 'gastos' ? 'fill-blue-50' : ''} />
-            <span className="text-[9px] font-bold mt-1">Gastos</span>
+            <DollarSign size={19} className={activeTab === 'gastos' ? 'fill-blue-50' : ''} />
+            <span className="text-[9px] font-bold mt-1 whitespace-nowrap">Gastos</span>
+          </button>
+
+          <button 
+            type="button"
+            data-testid="bottom-tab-sincronizacao"
+            onClick={() => { setActiveTab('sincronizacao'); setActiveFillingForm(null); setActiveFormId(null); setEditingResponse(null); }}
+            className={`flex flex-col items-center justify-center py-1 px-0.5 transition-colors cursor-pointer ${activeTab === 'sincronizacao' ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'}`}
+          >
+            <div className="relative">
+              <RefreshCw size={19} className={isSyncing ? 'animate-spin text-blue-600' : ''} />
+              {pendingSyncCount > 0 && (
+                <span
+                  data-testid="bottom-sync-badge"
+                  className={`absolute -top-1.5 -right-2 text-[8px] font-black px-1 rounded-full leading-tight ${
+                    !isOnline ? 'bg-amber-500 text-white' : 'bg-[#0066cc] text-white'
+                  }`}
+                >
+                  {pendingSyncCount > 99 ? '99+' : pendingSyncCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[9px] font-bold tracking-tight mt-1 whitespace-nowrap">Sincronização</span>
           </button>
         </div>
 
@@ -2867,6 +3963,16 @@ export default function InspectorMobileApp({
                   onChange={setInspectorSignature}
                 />
 
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none px-1">
+                  <input
+                    type="checkbox"
+                    checked={saveAsDefaultOnSubmit}
+                    onChange={(e) => setSaveAsDefaultOnSubmit(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Salvar esta assinatura como padrão para meus próximos laudos</span>
+                </label>
+
                 <div className="flex flex-col gap-2 pt-1">
                   <button
                     type="button"
@@ -2900,27 +4006,27 @@ export default function InspectorMobileApp({
           </div>
         )}
 
-        {/* MODAL DE CONFIGURAÇÃO DE IP / SERVIDOR DA CENTRAL */}
-        {showServerModal && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+        {/* MODAL DE CADASTRO / EDIÇÃO DA ASSINATURA PADRÃO DO INSPETOR */}
+        {showSignatureRegisterModal && (
+          <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
             <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-slate-200 flex flex-col">
-              <div className="bg-[#0a2e63] text-white p-4 flex items-center justify-between">
+              <div className="bg-gradient-to-r from-[#0a2e63] via-[#134796] to-[#1d4ed8] text-white p-4 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                    <Wifi size={18} />
+                    <Edit3 size={18} />
                   </div>
                   <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-200 block">
+                      {savedSignature ? 'Identidade Técnica do Laudo' : '1º Acesso • Cadastro Único'}
+                    </span>
                     <h3 className="text-sm font-black leading-tight">
-                      Conexão com a Central D&A
+                      {savedSignature ? 'Alterar Minha Assinatura' : 'Cadastre sua Assinatura do Laudo'}
                     </h3>
-                    <p className="text-[11px] text-blue-200">
-                      Sincronização em tempo real (Wi-Fi / Nuvem)
-                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowServerModal(false)}
+                  onClick={() => setShowSignatureRegisterModal(false)}
                   className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
                 >
                   <X size={16} />
@@ -2928,73 +4034,100 @@ export default function InspectorMobileApp({
               </div>
 
               <div className="p-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Endereço IP ou URL da Central:
-                  </label>
-                  <input
-                    type="text"
-                    value={serverUrlInput}
-                    onChange={e => setServerUrlInput(e.target.value)}
-                    placeholder="Ex: http://10.10.131.136:5173"
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    IP detectado do computador: <code className="bg-slate-100 px-1 py-0.5 rounded text-blue-700 font-bold">http://10.10.131.136:5173</code>
-                  </p>
-                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {savedSignature
+                    ? 'Desenhe ou gere sua nova rubrica abaixo para atualizar a assinatura que sairá nos próximos laudos.'
+                    : 'Cadastre sua assinatura uma única vez para sair automaticamente nos laudos PDF. Se precisar alterar depois, toque no ícone de caneta no topo.'}
+                </p>
 
-                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-900 space-y-1">
-                  <p className="font-bold flex items-center gap-1">
-                    <span>💡</span> Como funciona a sincronização:
-                  </p>
-                  <p className="text-[11px] text-blue-800 leading-relaxed">
-                    1. Certifique-se de que o celular e o computador estejam no mesmo Wi-Fi.<br />
-                    2. O sistema no computador deve estar aberto.<br />
-                    3. Fotos com compressão inteligente, laudos, O.S. e assinaturas sobem automaticamente para a central.
-                  </p>
-                </div>
+                <SignaturePadBox
+                  inspectorName={displayUserName}
+                  signatureDataUrl={registerSignatureDraft}
+                  onChange={setRegisterSignatureDraft}
+                />
 
                 <div className="flex flex-col gap-2 pt-1">
                   <button
                     type="button"
-                    disabled={isTestingServer}
-                    onClick={async () => {
-                      setIsTestingServer(true);
-                      setSyncServerUrl(serverUrlInput);
-                      const ok = await syncFromServer();
-                      setIsTestingServer(false);
-                      if (ok) {
-                        toast.success('Conectado à Central com sucesso!');
-                        setShowServerModal(false);
-                      } else {
-                        toast.error('Não foi possível conectar a este endereço. Verifique o IP e se o computador está com o sistema aberto.');
+                    data-testid="btn-salvar-assinatura-padrao"
+                    onClick={() => {
+                      if (!registerSignatureDraft) {
+                        toast.error('Desenhe sua assinatura no quadro ou toque em Gerar Rubrica Digital antes de salvar.');
+                        return;
                       }
+                      saveInspectorSignature(userEmail, registerSignatureDraft);
+                      setSavedSignature(registerSignatureDraft);
+                      setInspectorSignature(registerSignatureDraft);
+                      setShowSignatureRegisterModal(false);
+                      toast.success('Assinatura padrão cadastrada! Ela já sairá nos seus próximos laudos.');
                     }}
-                    className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
+                    className="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition-all"
                   >
-                    <RefreshCw size={14} className={isTestingServer ? 'animate-spin' : ''} />
-                    <span>{isTestingServer ? 'Testando Conexão...' : 'Salvar e Testar Conexão Agora'}</span>
+                    <CheckCircle size={16} />
+                    <span>Salvar Assinatura para os Laudos</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setServerUrlInput('');
-                      setSyncServerUrl('');
-                      const ok = await syncFromServer();
-                      if (ok) {
-                        toast.success('Sincronização configurada exclusivamente via Nuvem (Supabase)!');
-                        setShowServerModal(false);
-                      } else {
-                        toast.success('IP local removido — utilizando sincronização automática via Nuvem.');
-                      }
-                    }}
-                    className="w-full py-2 text-xs font-bold text-slate-500 hover:text-slate-800 text-center cursor-pointer"
-                  >
-                    Usar Nuvem Automática (Limpar IP LAN)
-                  </button>
+                  {savedSignature && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearSavedInspectorSignature(userEmail);
+                        setSavedSignature('');
+                        setRegisterSignatureDraft('');
+                        setInspectorSignature('');
+                        setShowSignatureRegisterModal(false);
+                        toast('Assinatura padrão removida.', { icon: '🗑️' });
+                      }}
+                      className="w-full py-2 text-xs font-bold text-red-600 hover:text-red-700 text-center cursor-pointer"
+                    >
+                      Remover Assinatura Cadastrada
+                    </button>
+                  )}
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL DE CONFIRMAÇÃO PARA APAGAR FORMULÁRIO PENDENTE (ANTES DA SINCRONIZAÇÃO) */}
+        {deletingResponseConfirm && (
+          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+            <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden border border-slate-200 p-5 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">Apagar Formulário Pendente?</h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Este envio ainda não foi sincronizado e será removido do aparelho.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                <p className="font-bold text-slate-800 truncate">{deletingResponseConfirm.formName}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {formatSafeDate(deletingResponseConfirm.submittedAt, "dd/MM/yyyy 'às' HH:mm")}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeletingResponseConfirm(null)}
+                  className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-confirmar-apagar-pendente"
+                  onClick={handleConfirmDeletePendingResponse}
+                  className="py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs cursor-pointer"
+                >
+                  Confirmar Exclusão
+                </button>
               </div>
             </div>
           </div>
@@ -3090,6 +4223,37 @@ export default function InspectorMobileApp({
             </div>
           </div>
         )}
+
+        {/* MODAL DE DESENHO / ANOTAÇÃO SOBRE FOTO DO FORMULÁRIO OU O.S. */}
+        <PhotoAnnotatorModal
+          isOpen={annotatingPhoto !== null}
+          imageUrl={annotatingPhoto?.url || ''}
+          fileName={annotatingPhoto?.name || 'Foto'}
+          onCancel={() => {
+            setAnnotatingPhoto(null);
+            toast.success('Foto mantida no formulário!');
+          }}
+          onSave={(annotatedDataUrl) => {
+            if (!annotatingPhoto) return;
+            if (annotatingPhoto.target === 'os') {
+              setOsPhotos(prev =>
+                prev.map((item, i) =>
+                  i === annotatingPhoto.index ? { ...item, url: annotatedDataUrl } : item
+                )
+              );
+            } else if (annotatingPhoto.fieldId) {
+              const fId = annotatingPhoto.fieldId;
+              setFormAttachments(prev => ({
+                ...prev,
+                [fId]: (prev[fId] || []).map((item, i) =>
+                  i === annotatingPhoto.index ? { ...item, url: annotatedDataUrl } : item
+                ),
+              }));
+            }
+            setAnnotatingPhoto(null);
+            toast.success('Desenho salvo na foto!');
+          }}
+        />
 
       </div>
     </div>

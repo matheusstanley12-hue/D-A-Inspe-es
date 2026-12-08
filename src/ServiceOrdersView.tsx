@@ -11,7 +11,8 @@ import {
   getServiceOrders, upsertServiceOrder, ORDERS_CHANGE_EVENT, type ServiceOrder,
   getClients, CLIENTS_CHANGE_EVENT, type SystemClient,
   getSystemUsers, USERS_CHANGE_EVENT, type SystemUser,
-  getActiveUnit, saveFormResponse, type FormResponse
+  getActiveUnit, saveFormResponse, type FormResponse,
+  peekNextSequentialOsCode, reserveNextSequentialOsCode
 } from './stores/formulariosStore';
 
 export default function ServiceOrdersView() {
@@ -132,7 +133,7 @@ export default function ServiceOrdersView() {
       ? matchedClient.unit
       : (currentUnit === 'TODAS' ? 'SP' : currentUnit);
 
-    const code = `OS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    const code = reserveNextSequentialOsCode();
     const newOrder: ServiceOrder = {
       id: 'os_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       code,
@@ -499,6 +500,20 @@ export default function ServiceOrdersView() {
             </div>
 
             <form onSubmit={handleCreateOrder} className="p-6 space-y-4 overflow-y-auto flex-1">
+              <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">
+                    O.S. / O.V. Sequencial Automática
+                  </span>
+                  <span className="text-sm font-black text-blue-950 font-mono">
+                    {peekNextSequentialOsCode()}
+                  </span>
+                </div>
+                <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                  Gerada na ordem
+                </span>
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2">
                   <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">Cliente / Empresa *</label>

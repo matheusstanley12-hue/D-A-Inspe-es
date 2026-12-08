@@ -194,10 +194,12 @@ function App() {
     // em outro computador/navegador (ou se o Gestor resetou a senha), este dispositivo receba o estado atualizado!
     setIsLoggingIn(true);
     try {
-      await Promise.race([
-        syncFromServer(),
-        new Promise(resolve => setTimeout(resolve, 4000)),
-      ]);
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        await Promise.race([
+          syncFromServer(),
+          new Promise(resolve => setTimeout(resolve, 4000)),
+        ]);
+      }
 
       let registeredUser = findSystemUserByEmail(cleanEmail, false);
 
@@ -540,7 +542,9 @@ function App() {
         ) : (
           <>
             {userRole === 'inspetor' ? (
-              <InspectorMobileApp onLogout={handleLogout} userEmail={userEmail} />
+              <div className="h-[100dvh] w-full overflow-hidden">
+                <InspectorMobileApp onLogout={handleLogout} userEmail={userEmail} />
+              </div>
             ) : userRole === 'cliente' ? (
               (() => {
                 const userObj = userEmail ? findSystemUserByEmail(userEmail) : undefined;

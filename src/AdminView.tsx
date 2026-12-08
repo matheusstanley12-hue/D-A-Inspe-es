@@ -523,7 +523,13 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
         </header>
 
         {/* Workspace */}
-        <main className={`flex-1 overflow-auto relative invert-target ${activeMenu === 'VisaoInspetor' || activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente' ? 'p-0' : 'p-3 sm:p-6 pb-24 md:pb-6'}`}>
+        <main className={`flex-1 min-h-0 relative invert-target ${
+          activeMenu === 'VisaoInspetor'
+            ? 'overflow-hidden p-0'
+            : activeMenu === 'VisaoClienteMG' || activeMenu === 'VisaoClienteSP' || activeMenu === 'VisaoCliente'
+            ? 'overflow-auto p-0'
+            : 'overflow-auto p-3 sm:p-6 pb-24 md:pb-6'
+        }`}>
 
           {/* Content based on active menu */}
           {activeMenu === 'Painel Operacional' && (
@@ -590,10 +596,11 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
 
         </main>
 
-        {/* Barra Inferior Mobile Nativa (Visível apenas em telas mobile < 768px) */}
-        <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t flex items-center justify-around py-2 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] ${
-          isDarkMode ? 'bg-[#0f172a] border-gray-800 text-gray-400' : 'bg-white border-gray-200 text-gray-500'
-        }`}>
+        {/* Barra Inferior Mobile Nativa (oculta durante pré-visualização do App do Inspetor para não cobrir as 6 abas de campo) */}
+        {activeMenu !== 'VisaoInspetor' && (
+          <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t flex items-center justify-around py-2 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] ${
+            isDarkMode ? 'bg-[#0f172a] border-gray-800 text-gray-400' : 'bg-white border-gray-200 text-gray-500'
+          }`}>
           <button
             onClick={() => selectMenu('Indicadores')}
             className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg transition-colors ${
@@ -644,6 +651,7 @@ const AdminView = ({ onLogout }: { onLogout: () => void }) => {
             <span className="text-[10px] mt-0.5">Mais</span>
           </button>
         </nav>
+        )}
 
       </div>
     </div>

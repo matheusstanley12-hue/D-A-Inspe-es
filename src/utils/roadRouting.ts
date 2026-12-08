@@ -36,6 +36,18 @@ export async function fetchRoadRoute(
     return cached;
   }
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    let totalOfflineKm = 0;
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      totalOfflineKm += calculateHaversineKm(waypoints[i][0], waypoints[i][1], waypoints[i + 1][0], waypoints[i + 1][1]);
+    }
+    return {
+      coords: waypoints,
+      distanceKm: Math.round(totalOfflineKm * 10) / 10,
+      durationMin: Math.round((totalOfflineKm / 40) * 60),
+    };
+  }
+
   try {
     // OSRM espera formato longitude,latitude separados por ponto-e-vírgula
     const coordinatesQuery = waypoints.map(pt => `${pt[1]},${pt[0]}`).join(';');

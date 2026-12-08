@@ -1,5 +1,5 @@
 import { supabase } from '../supabaseClient';
-import { idbGet, idbSet } from '../utils/idbStorage';
+import { idbGet, idbSet, idbRemove } from '../utils/idbStorage';
 import { hashUserPassword } from '../utils/passwordHash';
 
 // ============================================================
@@ -472,6 +472,7 @@ let memoryResponses: FormResponse[] | null = null;
 let memoryExpenses: InspectorExpense[] | null = null;
 let memoryClients: SystemClient[] | null = null;
 let memoryOrders: ServiceOrder[] | null = null;
+let memoryOsSequence: { year: number; seq: number } | null = null;
 
 function getDefaultFormResponses(): FormResponse[] {
   return [
@@ -819,6 +820,84 @@ export function saveFormResponse(response: FormResponse): void {
 
   window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
   pushSyncToServer({ responses: [response] });
+}
+
+function getSignatureStorageKey(emailOrKey?: string): string {
+  const clean = (emailOrKey || 'default').trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+  return `da_inspector_saved_signature_${clean || 'default'}`;
+}
+
+function normalizeSignatureValue(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed === '""' || trimmed === "''" || trimmed === 'null') {
+    return '';
+  }
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      trimmed = typeof parsed === 'string' ? parsed.trim() : '';
+    } catch {
+      trimmed = trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed.startsWith('data:image/') ? trimmed : '';
+}
+
+export function getSavedInspectorSignature(emailOrKey?: string): string {
+  if (typeof window === 'undefined') return '';
+  const key = getSignatureStorageKey(emailOrKey);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return '';
+    const clean = normalizeSignatureValue(raw);
+    if (!clean) {
+      localStorage.removeItem(key);
+      return '';
+    }
+    return clean;
+  } catch {
+    return '';
+  }
+}
+
+export async function loadSavedInspectorSignatureAsync(emailOrKey?: string): Promise<string> {
+  const key = getSignatureStorageKey(emailOrKey);
+  const localVal = getSavedInspectorSignature(emailOrKey);
+  if (localVal) return localVal;
+  try {
+    const idbVal = normalizeSignatureValue(await idbGet<string>(key));
+    if (idbVal) {
+      try {
+        localStorage.setItem(key, JSON.stringify(idbVal));
+      } catch { /* ignore */ }
+      return idbVal;
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
+export function saveInspectorSignature(emailOrKey: string | undefined, signatureDataUrl: string): void {
+  if (typeof window === 'undefined') return;
+  const key = getSignatureStorageKey(emailOrKey);
+  const clean = normalizeSignatureValue(signatureDataUrl);
+  if (!clean) {
+    clearSavedInspectorSignature(emailOrKey);
+    return;
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(clean));
+  } catch { /* ignore */ }
+  idbSet(key, clean).catch(() => {});
+}
+
+export function clearSavedInspectorSignature(emailOrKey?: string): void {
+  if (typeof window === 'undefined') return;
+  const key = getSignatureStorageKey(emailOrKey);
+  try {
+    localStorage.removeItem(key);
+  } catch { /* ignore */ }
+  idbRemove(key).catch(() => {});
 }
 
 // ============================================================
@@ -1306,7 +1385,101 @@ export function saveServiceOrders(orders: ServiceOrder[], deletedOrderIds?: stri
   pushSyncToServer({ orders: finalOrders, replaceOrders: true, deletedOrderIds });
 }
 
+export const OS_SEQUENCE_STORAGE_KEY = 'da_inspecoes_os_seq_v1';
+
+function formatSequentialOsCode(year: number, seq: number): string {
+  return `OS-${year}-${String(seq).padStart(4, '0')}`;
+}
+
+function loadOsSequence(): { year: number; seq: number } {
+  const currentYear = new Date().getFullYear();
+  if (memoryOsSequence && memoryOsSequence.year === currentYear && memoryOsSequence.seq >= 0) {
+    return memoryOsSequence;
+  }
+  try {
+    const raw = localStorage.getItem(OS_SEQUENCE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { year?: number; seq?: number };
+      if (parsed && parsed.year === currentYear && typeof parsed.seq === 'number' && Number.isFinite(parsed.seq) && parsed.seq >= 0) {
+        const clean = { year: currentYear, seq: Math.floor(parsed.seq) };
+        memoryOsSequence = clean;
+        return clean;
+      }
+    }
+  } catch { /* ignore */ }
+  const initial = { year: currentYear, seq: 0 };
+  memoryOsSequence = initial;
+  return initial;
+}
+
+function persistOsSequence(state: { year: number; seq: number }): void {
+  memoryOsSequence = state;
+  idbSet(OS_SEQUENCE_STORAGE_KEY, state).catch(() => {});
+  try {
+    localStorage.setItem(OS_SEQUENCE_STORAGE_KEY, JSON.stringify(state));
+  } catch { /* ignore */ }
+}
+
+function syncOsSequenceFromCode(code?: string): void {
+  const trimmed = (code || '').trim();
+  if (!trimmed) return;
+  const currentYear = new Date().getFullYear();
+  const match = trimmed.match(new RegExp(`^OS-${currentYear}-(\\d{4})$`, 'i'));
+  if (!match) return;
+  const parsedSeq = Number(match[1]);
+  if (!Number.isFinite(parsedSeq) || parsedSeq <= 0) return;
+  const state = loadOsSequence();
+  if (parsedSeq > state.seq && parsedSeq <= state.seq + 25) {
+    persistOsSequence({ year: state.year, seq: parsedSeq });
+  }
+}
+
+function collectExistingOsCodes(): Set<string> {
+  const codes = new Set<string>();
+  for (const o of getAllRawServiceOrders()) {
+    if (o?.code) codes.add(o.code.trim().toUpperCase());
+  }
+  for (const r of getAllRawFormResponses()) {
+    const num = r?.answers?.os_numero ?? r?.answers?.f1_1;
+    if (typeof num === 'string' && num.trim()) {
+      codes.add(num.trim().toUpperCase());
+    }
+  }
+  return codes;
+}
+
+export function peekNextSequentialOsCode(): string {
+  const state = loadOsSequence();
+  const existing = collectExistingOsCodes();
+  let candidateSeq = state.seq + 1;
+  let candidateCode = formatSequentialOsCode(state.year, candidateSeq);
+  while (existing.has(candidateCode.toUpperCase())) {
+    candidateSeq += 1;
+    candidateCode = formatSequentialOsCode(state.year, candidateSeq);
+  }
+  return candidateCode;
+}
+
+export function reserveNextSequentialOsCode(preferredCode?: string): string {
+  const trimmedPreferred = (preferredCode || '').trim();
+  if (trimmedPreferred) {
+    syncOsSequenceFromCode(trimmedPreferred);
+    return trimmedPreferred;
+  }
+  const state = loadOsSequence();
+  const existing = collectExistingOsCodes();
+  let candidateSeq = state.seq + 1;
+  let candidateCode = formatSequentialOsCode(state.year, candidateSeq);
+  while (existing.has(candidateCode.toUpperCase())) {
+    candidateSeq += 1;
+    candidateCode = formatSequentialOsCode(state.year, candidateSeq);
+  }
+  persistOsSequence({ year: state.year, seq: candidateSeq });
+  return candidateCode;
+}
+
 export function upsertServiceOrder(order: ServiceOrder): void {
+  syncOsSequenceFromCode(order.code);
   if (!order.unit || order.unit === 'TODAS') {
     const matchedClient = getAllRawClients().find(
       c => (c.companyName || '').trim().toLowerCase() === (order.client || '').trim().toLowerCase()
@@ -1737,6 +1910,7 @@ export function saveSystemUsers(users: SystemUser[], replaceOnServer = true, del
   const finalUsers = Array.from(map.values());
   const storageSafeUsers = sanitizeUsersForStorage(finalUsers);
   memoryUsers = finalUsers;
+  idbSet(USERS_STORAGE_KEY, storageSafeUsers).catch(() => {});
   try {
     localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(storageSafeUsers));
   } catch {
@@ -1883,6 +2057,7 @@ export function resetUserPasswordToDefault(userId: string): SystemUser | null {
 // ============================================================
 export const OUTBOX_CHANGE_EVENT = 'da_outbox_changed';
 const OUTBOX_STORAGE_KEY = 'da_inspecoes_sync_outbox_v1';
+const MANUAL_OUTBOX_STORAGE_KEY = 'da_inspector_manual_outbox_v1';
 
 export interface SyncPayload {
   forms?: InspectionForm[];
@@ -1920,33 +2095,193 @@ function hasOutboxEntries(box: SyncPayload): boolean {
   );
 }
 
-function loadOutbox(): SyncPayload {
+let memoryOutbox: SyncPayload | null = null;
+let memoryManualOutbox: SyncPayload | null = null;
+let manualSyncOnlyMode = false;
+
+export function setManualSyncOnlyMode(enabled: boolean): void {
+  manualSyncOnlyMode = enabled;
+}
+
+export function isManualSyncOnlyMode(): boolean {
+  return manualSyncOnlyMode;
+}
+
+function loadOutbox(kind: 'auto' | 'manual' = 'auto'): SyncPayload {
   if (typeof window === 'undefined') return createEmptyOutbox();
+  if (kind === 'manual' && memoryManualOutbox !== null) return memoryManualOutbox;
+  if (kind === 'auto' && memoryOutbox !== null) return memoryOutbox;
+
+  const storageKey = kind === 'manual' ? MANUAL_OUTBOX_STORAGE_KEY : OUTBOX_STORAGE_KEY;
   try {
-    const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as SyncPayload) : createEmptyOutbox();
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? (JSON.parse(raw) as SyncPayload) : createEmptyOutbox();
+    if (kind === 'manual') {
+      memoryManualOutbox = parsed;
+    } else {
+      memoryOutbox = parsed;
+    }
+    return parsed;
   } catch {
-    return createEmptyOutbox();
+    const empty = createEmptyOutbox();
+    if (kind === 'manual') {
+      memoryManualOutbox = empty;
+    } else {
+      memoryOutbox = empty;
+    }
+    return empty;
   }
 }
 
-function saveOutbox(box: SyncPayload): void {
+function loadCombinedOutbox(): SyncPayload {
+  return mergeOutboxPayloads(loadOutbox('auto'), loadOutbox('manual'));
+}
+
+function saveOutbox(box: SyncPayload, kind: 'auto' | 'manual' = 'auto'): void {
   if (typeof window === 'undefined') return;
-  idbSet(OUTBOX_STORAGE_KEY, box).catch(() => {});
+  const storageKey = kind === 'manual' ? MANUAL_OUTBOX_STORAGE_KEY : OUTBOX_STORAGE_KEY;
+  if (kind === 'manual') {
+    memoryManualOutbox = box;
+  } else {
+    memoryOutbox = box;
+  }
+  idbSet(storageKey, box).catch(() => {});
   try {
     if (hasOutboxEntries(box)) {
-      localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(box));
+      localStorage.setItem(storageKey, JSON.stringify(box));
     } else {
-      localStorage.removeItem(OUTBOX_STORAGE_KEY);
+      localStorage.removeItem(storageKey);
     }
   } catch {
-    // ignore se fotos no outbox excederem cota do localStorage (IndexedDB já persistiu)
+    // ignore se fotos no outbox excederem cota do localStorage (IndexedDB e memória já persistiram)
   }
   window.dispatchEvent(new Event(OUTBOX_CHANGE_EVENT));
 }
 
+export type SyncStageKey =
+  | 'boletins'
+  | 'ordens'
+  | 'combustivel'
+  | 'alimentacao'
+  | 'hotel'
+  | 'outros'
+  | 'atualizacoes';
+
+export type SyncStageStatus = 'pending' | 'running' | 'done' | 'skipped' | 'error';
+
+export interface SyncStageProgress {
+  stage: SyncStageKey;
+  label: string;
+  activeLabel: string;
+  status: SyncStageStatus;
+  count: number;
+  syncedCount?: number;
+  detail?: string;
+}
+
+export interface PendingSyncItemDetail {
+  id: string;
+  stage: SyncStageKey;
+  title: string;
+  subtitle: string;
+}
+
+export interface PendingSyncBreakdown {
+  total: number;
+  boletins: number;
+  ordens: number;
+  combustivel: number;
+  alimentacao: number;
+  hotel: number;
+  outros: number;
+  items: PendingSyncItemDetail[];
+}
+
+export function getPendingSyncBreakdown(): PendingSyncBreakdown {
+  const box = loadCombinedOutbox();
+  const responses = box.responses || [];
+  const orders = box.orders || [];
+  const deletedOrders = box.deletedOrderIds || [];
+  const expenses = box.expenses || [];
+  const combustivelList = expenses.filter(e => e.category === 'combustivel');
+  const alimentacaoList = expenses.filter(e => e.category === 'alimentacao');
+  const hotelList = expenses.filter(e => e.category === 'hotel');
+  const outrosCount =
+    (box.forms?.length || 0) +
+    (box.deletedFormIds?.length || 0) +
+    (box.clients?.length || 0) +
+    (box.deletedClientIds?.length || 0) +
+    (box.users?.length || 0) +
+    (box.deletedUserIds?.length || 0);
+
+  const items: PendingSyncItemDetail[] = [];
+
+  responses.forEach(r => {
+    items.push({
+      id: `resp_${r.id}`,
+      stage: 'boletins',
+      title: r.formName || 'Boletim de Inspeção',
+      subtitle: `${r.category || 'Boletim'} • ${r.inspectorName || 'Inspetor'}`,
+    });
+  });
+
+  orders.forEach(o => {
+    items.push({
+      id: `ord_${o.id}`,
+      stage: 'ordens',
+      title: `${o.code || 'O.S.'} • ${o.client || 'Cliente'}`,
+      subtitle: `${o.status || 'Atualizada'} • ${(o.traveledKm || 0).toFixed(1)} km`,
+    });
+  });
+
+  combustivelList.forEach(e => {
+    items.push({
+      id: `exp_${e.id}`,
+      stage: 'combustivel',
+      title: `Combustível • R$ ${Number(e.valor || 0).toFixed(2)}`,
+      subtitle: e.description || e.inspectorName || 'Despesa registrada',
+    });
+  });
+
+  alimentacaoList.forEach(e => {
+    items.push({
+      id: `exp_${e.id}`,
+      stage: 'alimentacao',
+      title: `Alimentação • R$ ${Number(e.valor || 0).toFixed(2)}`,
+      subtitle: e.description || e.inspectorName || 'Despesa registrada',
+    });
+  });
+
+  hotelList.forEach(e => {
+    items.push({
+      id: `exp_${e.id}`,
+      stage: 'hotel',
+      title: `Hotel / Hospedagem • R$ ${Number(e.valor || 0).toFixed(2)}`,
+      subtitle: e.description || e.inspectorName || 'Despesa registrada',
+    });
+  });
+
+  const total =
+    responses.length +
+    orders.length +
+    deletedOrders.length +
+    expenses.length +
+    outrosCount;
+
+  return {
+    total,
+    boletins: responses.length,
+    ordens: orders.length + deletedOrders.length,
+    combustivel: combustivelList.length,
+    alimentacao: alimentacaoList.length,
+    hotel: hotelList.length,
+    outros: outrosCount,
+    items,
+  };
+}
+
 export function getPendingSyncCount(): number {
-  const box = loadOutbox();
+  const box = loadCombinedOutbox();
   return (
     (box.forms?.length || 0) +
     (box.deletedFormIds?.length || 0) +
@@ -1959,6 +2294,96 @@ export function getPendingSyncCount(): number {
     (box.users?.length || 0) +
     (box.deletedUserIds?.length || 0)
   );
+}
+
+export function getPendingResponseIds(): Set<string> {
+  const box = loadCombinedOutbox();
+  return new Set((box.responses || []).map(r => r.id));
+}
+
+export function isResponsePendingSync(responseId: string): boolean {
+  return getPendingResponseIds().has(responseId);
+}
+
+/**
+ * Atualiza um formulário já preenchido APENAS enquanto ele ainda estiver na fila pendente
+ * (antes da sincronização). Depois de sincronizado, retorna false e impede alteração.
+ */
+export function updatePendingFormResponse(updatedResponse: FormResponse): boolean {
+  if (!isResponsePendingSync(updatedResponse.id)) {
+    return false;
+  }
+
+  if (!updatedResponse.unit || updatedResponse.unit === 'TODAS') {
+    const current = getActiveUnit();
+    updatedResponse.unit = current === 'TODAS' ? 'SP' : current;
+  }
+
+  const existing = getAllRawFormResponses();
+  const updatedList = existing.map(r => (r.id === updatedResponse.id ? updatedResponse : r));
+  if (!updatedList.some(r => r.id === updatedResponse.id)) {
+    updatedList.unshift(updatedResponse);
+  }
+  memoryResponses = updatedList;
+  idbSet(RESPONSES_STORAGE_KEY, updatedList).catch(() => {});
+  try {
+    localStorage.setItem(RESPONSES_STORAGE_KEY, JSON.stringify(updatedList));
+  } catch {
+    try {
+      localStorage.setItem(RESPONSES_STORAGE_KEY, JSON.stringify(updatedList.slice(0, 15)));
+    } catch { /* ignore */ }
+  }
+  window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
+
+  for (const kind of ['manual', 'auto'] as const) {
+    const box = loadOutbox(kind);
+    if (box.responses?.some(r => r.id === updatedResponse.id)) {
+      const nextBox: SyncPayload = {
+        ...box,
+        responses: box.responses.map(r => (r.id === updatedResponse.id ? updatedResponse : r)),
+      };
+      saveOutbox(nextBox, kind);
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Remove um formulário preenchido APENAS enquanto ainda não foi sincronizado.
+ * Depois de sincronizado, retorna false e impede exclusão.
+ */
+export function deletePendingFormResponse(responseId: string): boolean {
+  if (!isResponsePendingSync(responseId)) {
+    return false;
+  }
+
+  const existing = getAllRawFormResponses();
+  const updatedList = existing.filter(r => r.id !== responseId);
+  memoryResponses = updatedList;
+  idbSet(RESPONSES_STORAGE_KEY, updatedList).catch(() => {});
+  try {
+    localStorage.setItem(RESPONSES_STORAGE_KEY, JSON.stringify(updatedList));
+  } catch {
+    try {
+      localStorage.setItem(RESPONSES_STORAGE_KEY, JSON.stringify(updatedList.slice(0, 15)));
+    } catch { /* ignore */ }
+  }
+  window.dispatchEvent(new Event(RESPONSES_CHANGE_EVENT));
+
+  for (const kind of ['manual', 'auto'] as const) {
+    const box = loadOutbox(kind);
+    if (box.responses?.some(r => r.id === responseId)) {
+      const filtered = box.responses.filter(r => r.id !== responseId);
+      const nextBox: SyncPayload = {
+        ...box,
+        responses: filtered.length > 0 ? filtered : undefined,
+      };
+      saveOutbox(nextBox, kind);
+    }
+  }
+
+  return true;
 }
 
 function mergeByKey<T extends Record<string, any>>(
@@ -2013,8 +2438,9 @@ function mergeOutboxPayloads(existing: SyncPayload, incoming: SyncPayload): Sync
 }
 
 function enqueueSyncOutbox(payload: SyncPayload): SyncPayload {
-  const merged = mergeOutboxPayloads(loadOutbox(), payload);
-  saveOutbox(merged);
+  const kind: 'auto' | 'manual' = manualSyncOnlyMode ? 'manual' : 'auto';
+  const merged = mergeOutboxPayloads(loadOutbox(kind), payload);
+  saveOutbox(merged, kind);
   return merged;
 }
 
@@ -2087,11 +2513,22 @@ function getCandidateSyncEndpoints(includeDefaultLanFallback = false): string[] 
 }
 
 // Sincronização direta com o Supabase Cloud retornando quais blocos tiveram sucesso e quais devem permanecer na fila offline
-async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
+async function syncToSupabase(
+  payload: SyncPayload,
+  onStage?: (progress: SyncStageProgress) => void
+): Promise<SyncPayload> {
   const remaining: SyncPayload = {};
 
-  try {
-    if (payload.responses && payload.responses.length > 0) {
+  if (payload.responses && payload.responses.length > 0) {
+    const count = payload.responses.length;
+    onStage?.({
+      stage: 'boletins',
+      label: 'Boletins, Laudos e Fotos',
+      activeLabel: `Sincronizando boletins (${count})...`,
+      status: 'running',
+      count,
+    });
+    try {
       const rows = payload.responses.map(r => ({
         id: r.id,
         form_id: r.formId,
@@ -2108,15 +2545,83 @@ async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
         updated_at: new Date().toISOString(),
       }));
       const { error } = await supabase.from('form_responses').upsert(rows);
-      if (error) remaining.responses = payload.responses;
+      if (error) {
+        remaining.responses = payload.responses;
+        onStage?.({
+          stage: 'boletins',
+          label: 'Boletins, Laudos e Fotos',
+          activeLabel: 'Falha ao sincronizar boletins',
+          status: 'error',
+          count,
+          detail: error.message,
+        });
+      } else {
+        onStage?.({
+          stage: 'boletins',
+          label: 'Boletins, Laudos e Fotos',
+          activeLabel: `${count} boletim(ns) sincronizado(s)`,
+          status: 'done',
+          count,
+          syncedCount: count,
+        });
+      }
+    } catch {
+      remaining.responses = payload.responses;
+      onStage?.({
+        stage: 'boletins',
+        label: 'Boletins, Laudos e Fotos',
+        activeLabel: 'Falha ao sincronizar boletins',
+        status: 'error',
+        count,
+      });
     }
-  } catch {
-    if (payload.responses?.length) remaining.responses = payload.responses;
   }
 
-  try {
-    if (payload.expenses && payload.expenses.length > 0) {
-      const rows = payload.expenses.map(e => ({
+  const failedExpenses: InspectorExpense[] = [];
+  const expenseCategories: Array<{
+    key: ExpenseCategory;
+    stage: 'combustivel' | 'alimentacao' | 'hotel';
+    label: string;
+    activeText: string;
+    doneText: string;
+  }> = [
+    {
+      key: 'combustivel',
+      stage: 'combustivel',
+      label: 'Combustível',
+      activeText: 'Sincronizando combustível',
+      doneText: 'Combustível sincronizado',
+    },
+    {
+      key: 'alimentacao',
+      stage: 'alimentacao',
+      label: 'Alimentação',
+      activeText: 'Sincronizando alimentação',
+      doneText: 'Alimentação sincronizada',
+    },
+    {
+      key: 'hotel',
+      stage: 'hotel',
+      label: 'Hotel / Hospedagem',
+      activeText: 'Sincronizando hospedagem / hotel',
+      doneText: 'Hotel sincronizado',
+    },
+  ];
+
+  for (const cat of expenseCategories) {
+    const slice = (payload.expenses || []).filter(e => e.category === cat.key);
+    if (slice.length === 0) continue;
+
+    onStage?.({
+      stage: cat.stage,
+      label: cat.label,
+      activeLabel: `${cat.activeText} (${slice.length})...`,
+      status: 'running',
+      count: slice.length,
+    });
+
+    try {
+      const rows = slice.map(e => ({
         id: e.id,
         category: e.category,
         valor: e.valor,
@@ -2130,11 +2635,78 @@ async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
         updated_at: new Date().toISOString(),
       }));
       const { error } = await supabase.from('expenses').upsert(rows);
-      if (error) remaining.expenses = payload.expenses;
+      if (error) {
+        failedExpenses.push(...slice);
+        onStage?.({
+          stage: cat.stage,
+          label: cat.label,
+          activeLabel: `Erro ao enviar ${cat.label.toLowerCase()}`,
+          status: 'error',
+          count: slice.length,
+          detail: error.message,
+        });
+      } else {
+        onStage?.({
+          stage: cat.stage,
+          label: cat.label,
+          activeLabel: `${cat.doneText} (${slice.length})`,
+          status: 'done',
+          count: slice.length,
+          syncedCount: slice.length,
+        });
+      }
+    } catch {
+      failedExpenses.push(...slice);
+      onStage?.({
+        stage: cat.stage,
+        label: cat.label,
+        activeLabel: `Erro ao enviar ${cat.label.toLowerCase()}`,
+        status: 'error',
+        count: slice.length,
+      });
     }
-  } catch {
-    if (payload.expenses?.length) remaining.expenses = payload.expenses;
   }
+
+  // Fallback para qualquer categoria de despesa fora das 3 principais
+  const otherExpenses = (payload.expenses || []).filter(
+    e => e.category !== 'combustivel' && e.category !== 'alimentacao' && e.category !== 'hotel'
+  );
+  if (otherExpenses.length > 0) {
+    try {
+      const rows = otherExpenses.map(e => ({
+        id: e.id,
+        category: e.category,
+        valor: e.valor,
+        description: e.description || '',
+        unit: e.unit || 'SP',
+        inspector_name: e.inspectorName,
+        receipt: !!e.receipt,
+        receipt_url: e.receiptUrl || null,
+        receipt_name: e.receiptName || null,
+        created_at: e.createdAt,
+        updated_at: new Date().toISOString(),
+      }));
+      const { error } = await supabase.from('expenses').upsert(rows);
+      if (error) failedExpenses.push(...otherExpenses);
+    } catch {
+      failedExpenses.push(...otherExpenses);
+    }
+  }
+  if (failedExpenses.length > 0) {
+    remaining.expenses = failedExpenses;
+  }
+
+  const orderOpsCount = (payload.orders?.length || 0) + (payload.deletedOrderIds?.length || 0);
+  if (orderOpsCount > 0) {
+    onStage?.({
+      stage: 'ordens',
+      label: 'Ordens de Serviço e Rotas GPS',
+      activeLabel: `Sincronizando ordens de serviço (${orderOpsCount})...`,
+      status: 'running',
+      count: orderOpsCount,
+    });
+  }
+  let ordersHadError = false;
 
   try {
     if (payload.orders && payload.orders.length > 0) {
@@ -2163,12 +2735,14 @@ async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
       }));
       const { error } = await supabase.from('service_orders').upsert(rows);
       if (error) {
+        ordersHadError = true;
         remaining.orders = payload.orders;
         remaining.replaceOrders = payload.replaceOrders;
       }
     }
   } catch {
     if (payload.orders?.length) {
+      ordersHadError = true;
       remaining.orders = payload.orders;
       remaining.replaceOrders = payload.replaceOrders;
     }
@@ -2177,10 +2751,29 @@ async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
   try {
     if (payload.deletedOrderIds && payload.deletedOrderIds.length > 0) {
       const { error } = await supabase.from('service_orders').delete().in('id', payload.deletedOrderIds);
-      if (error) remaining.deletedOrderIds = payload.deletedOrderIds;
+      if (error) {
+        ordersHadError = true;
+        remaining.deletedOrderIds = payload.deletedOrderIds;
+      }
     }
   } catch {
-    if (payload.deletedOrderIds?.length) remaining.deletedOrderIds = payload.deletedOrderIds;
+    if (payload.deletedOrderIds?.length) {
+      ordersHadError = true;
+      remaining.deletedOrderIds = payload.deletedOrderIds;
+    }
+  }
+
+  if (orderOpsCount > 0) {
+    onStage?.({
+      stage: 'ordens',
+      label: 'Ordens de Serviço e Rotas GPS',
+      activeLabel: ordersHadError
+        ? 'Erro ao enviar ordens de serviço'
+        : `${orderOpsCount} ordem(ns) sincronizada(s)`,
+      status: ordersHadError ? 'error' : 'done',
+      count: orderOpsCount,
+      syncedCount: ordersHadError ? 0 : orderOpsCount,
+    });
   }
 
   try {
@@ -2300,17 +2893,32 @@ async function syncToSupabase(payload: SyncPayload): Promise<SyncPayload> {
 
 let flushInFlight: Promise<boolean> | null = null;
 
-async function flushOutboxToSupabase(): Promise<boolean> {
-  if (flushInFlight) return flushInFlight;
+async function flushOutboxToSupabase(
+  onStage?: (progress: SyncStageProgress) => void,
+  includeManual = false
+): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (flushInFlight) {
+    if (!includeManual) return flushInFlight;
+    await flushInFlight.catch(() => {});
+  }
   flushInFlight = (async () => {
-    const currentOutbox = loadOutbox();
-    if (!hasOutboxEntries(currentOutbox)) return true;
+    const autoOutbox = loadOutbox('auto');
+    const manualOutbox = includeManual ? loadOutbox('manual') : createEmptyOutbox();
+    const combinedOutbox = includeManual ? mergeOutboxPayloads(autoOutbox, manualOutbox) : autoOutbox;
+    if (!hasOutboxEntries(combinedOutbox)) return true;
 
-    const remaining = await syncToSupabase(currentOutbox);
+    const remaining = await syncToSupabase(combinedOutbox, onStage);
+
     // Preserva mutações que possam ter entrado durante o await
-    const latestOutbox = loadOutbox();
-    const cleanedLatest = subtractCompletedFromOutbox(latestOutbox, currentOutbox, remaining);
-    saveOutbox(cleanedLatest);
+    const latestAuto = loadOutbox('auto');
+    saveOutbox(subtractCompletedFromOutbox(latestAuto, autoOutbox, remaining), 'auto');
+
+    if (includeManual) {
+      const latestManual = loadOutbox('manual');
+      saveOutbox(subtractCompletedFromOutbox(latestManual, manualOutbox, remaining), 'manual');
+    }
+
     return !hasOutboxEntries(remaining);
   })().finally(() => {
     flushInFlight = null;
@@ -2390,10 +2998,16 @@ function markSupabaseTableSeen(table: string): void {
   }
 }
 
-async function syncFromSupabase(): Promise<boolean> {
+async function syncFromSupabase(options?: { flushOutbox?: boolean }): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
   try {
-    // 1. Garante envio de todas as alterações offline pendentes antes de puxar estado do servidor
-    await flushOutboxToSupabase();
+    // 1. Garante envio de pendências antes de puxar estado do servidor (salvo quando modo manual aguarda clique do inspetor)
+    const shouldFlush = options?.flushOutbox ?? !manualSyncOnlyMode;
+    if (shouldFlush) {
+      await flushOutboxToSupabase();
+    }
 
     let hasData = false;
     const incoming: any = { authoritativeFromSupabase: true };
@@ -2550,12 +3164,24 @@ async function syncFromSupabase(): Promise<boolean> {
   return false;
 }
 
-export async function pushSyncToServer(payload: SyncPayload): Promise<boolean> {
+export async function pushSyncToServer(
+  payload: SyncPayload,
+  options?: { force?: boolean }
+): Promise<boolean> {
   const safePayload: SyncPayload = payload.users
     ? { ...payload, users: sanitizeUsersForStorage(payload.users) }
     : payload;
 
   enqueueSyncOutbox(safePayload);
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+
+  // No modo manual do Inspetor, mantém na fila local até o usuário clicar em "Sincronizar"
+  if (manualSyncOnlyMode && !options?.force) {
+    return false;
+  }
 
   // 1. Tenta enviar fila acumulada ao Supabase Cloud
   const supabaseOk = await flushOutboxToSupabase();
@@ -2589,12 +3215,21 @@ export async function pushSyncToServer(payload: SyncPayload): Promise<boolean> {
 
 let activeSyncPromise: Promise<boolean> | null = null;
 
-export async function syncFromServer(forceLanDiscovery = false): Promise<boolean> {
+export async function syncFromServer(
+  optionsOrForce: boolean | { forceLanDiscovery?: boolean; flushOutbox?: boolean } = false
+): Promise<boolean> {
+  const forceLanDiscovery = typeof optionsOrForce === 'boolean' ? optionsOrForce : Boolean(optionsOrForce.forceLanDiscovery);
+  const flushOutbox = typeof optionsOrForce === 'boolean' ? undefined : optionsOrForce.flushOutbox;
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && !forceLanDiscovery) {
+    return false;
+  }
+
   if (activeSyncPromise) return activeSyncPromise;
 
   activeSyncPromise = (async () => {
-    // 1. Envia pendências offline + puxa dados do Supabase Cloud
-    const supabaseOk = await syncFromSupabase();
+    // 1. Puxa dados do Supabase Cloud (e envia pendências se autorizado)
+    const supabaseOk = await syncFromSupabase({ flushOutbox });
 
     // 2. Somente consulta endpoints LAN se estiver em ambiente local/configurado ou se Supabase falhou no APK
     const includeFallback = forceLanDiscovery || (!supabaseOk && isNativeCapacitorOrigin());
@@ -2662,9 +3297,87 @@ export async function syncFromServer(forceLanDiscovery = false): Promise<boolean
   return activeSyncPromise;
 }
 
+/**
+ * Executa sincronização explícita disparada pelo botão "Sincronizar":
+ * envia toda a fila acumulada por etapas (boletins, O.S., combustível, alimentação, hotel)
+ * e baixa atualizações do servidor.
+ */
+export async function syncPendingNow(
+  forceLanDiscovery = false,
+  onStage?: (progress: SyncStageProgress) => void
+): Promise<{ ok: boolean; syncedCount: number; remainingCount: number; offline: boolean }> {
+  const beforeCount = getPendingSyncCount();
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      syncedCount: 0,
+      remainingCount: beforeCount,
+      offline: true,
+    };
+  }
+
+  let pushOk = true;
+  if (beforeCount > 0) {
+    const pendingBox = loadCombinedOutbox();
+    pushOk = await flushOutboxToSupabase(onStage, true);
+
+    // Também tenta servidor LAN configurado caso ativo
+    const endpoints = getCandidateSyncEndpoints(forceLanDiscovery || isLocalDevOrigin());
+    for (const url of endpoints) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1500);
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(pendingBox),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (res.ok) {
+          const data = await res.json();
+          applyServerSyncData(data);
+          pushOk = true;
+          break;
+        }
+      } catch {
+        // tenta próximo endpoint
+      }
+    }
+  }
+
+  onStage?.({
+    stage: 'atualizacoes',
+    label: 'Atualizações da Central',
+    activeLabel: 'Baixando atualizações e novas O.S. da Central...',
+    status: 'running',
+    count: 1,
+  });
+  const pullOk = await syncFromServer({ forceLanDiscovery, flushOutbox: false });
+  onStage?.({
+    stage: 'atualizacoes',
+    label: 'Atualizações da Central',
+    activeLabel: pullOk ? 'Central atualizada' : 'Sem novidades ou servidor indisponível',
+    status: pullOk ? 'done' : 'error',
+    count: 1,
+    syncedCount: pullOk ? 1 : 0,
+  });
+
+  const remainingCount = getPendingSyncCount();
+  const syncedCount = Math.max(0, beforeCount - remainingCount);
+
+  return {
+    ok: (pushOk || pullOk) && remainingCount === 0,
+    syncedCount,
+    remainingCount,
+    offline: false,
+  };
+}
+
 function applyServerSyncData(data: any): void {
   if (!data) return;
-  const outbox = loadOutbox();
+  const outbox = loadCombinedOutbox();
   const isAuthoritative = Boolean(data.authoritativeFromSupabase);
   const deleted = getDeletedRegistry();
 
@@ -2875,24 +3588,48 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
     }
     if (e.key === OUTBOX_STORAGE_KEY) {
+      memoryOutbox = null;
+      window.dispatchEvent(new Event(OUTBOX_CHANGE_EVENT));
+    }
+    if (e.key === MANUAL_OUTBOX_STORAGE_KEY) {
+      memoryManualOutbox = null;
       window.dispatchEvent(new Event(OUTBOX_CHANGE_EVENT));
     }
   });
 
-  // Hidratação assíncrona inicial a partir do IndexedDB (suporte a outbox offline, fotos e laudos pesados)
+  // Hidratação assíncrona inicial a partir do IndexedDB (suporte a outbox offline, fila manual e laudos pesados)
   (async () => {
     try {
-      const [idbForms, idbOutbox, idbResp, idbExp, idbOrd, idbCli] = await Promise.all([
+      const [idbForms, idbOutbox, idbManualOutbox, idbResp, idbExp, idbOrd, idbCli, idbUsers, idbOsSeq] = await Promise.all([
         idbGet<InspectionForm[]>(STORAGE_KEY),
         idbGet<SyncPayload>(OUTBOX_STORAGE_KEY),
+        idbGet<SyncPayload>(MANUAL_OUTBOX_STORAGE_KEY),
         idbGet<FormResponse[]>(RESPONSES_STORAGE_KEY),
         idbGet<InspectorExpense[]>(EXPENSES_STORAGE_KEY),
         idbGet<ServiceOrder[]>(ORDERS_STORAGE_KEY),
         idbGet<SystemClient[]>(CLIENTS_STORAGE_KEY),
+        idbGet<SystemUser[]>(USERS_STORAGE_KEY),
+        idbGet<{ year: number; seq: number }>(OS_SEQUENCE_STORAGE_KEY),
       ]);
+      if (idbOsSeq && typeof idbOsSeq.year === 'number' && typeof idbOsSeq.seq === 'number') {
+        const localSeq = loadOsSequence();
+        if (idbOsSeq.year === localSeq.year && idbOsSeq.seq > localSeq.seq) {
+          persistOsSequence({ year: localSeq.year, seq: Math.floor(idbOsSeq.seq) });
+        }
+      }
       if (idbOutbox && hasOutboxEntries(idbOutbox)) {
-        const mergedOutbox = mergeOutboxPayloads(idbOutbox, loadOutbox());
-        saveOutbox(mergedOutbox);
+        const mergedOutbox = mergeOutboxPayloads(idbOutbox, loadOutbox('auto'));
+        saveOutbox(mergedOutbox, 'auto');
+      }
+      if (idbManualOutbox && hasOutboxEntries(idbManualOutbox)) {
+        const mergedManual = mergeOutboxPayloads(idbManualOutbox, loadOutbox('manual'));
+        saveOutbox(mergedManual, 'manual');
+      }
+      if (Array.isArray(idbUsers) && idbUsers.length > 0) {
+        const mergedUsers = mergeSystemUsersList(getAllRawSystemUsers(), idbUsers);
+        memoryUsers = mergedUsers;
+        try { localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(sanitizeUsersForStorage(mergedUsers))); } catch {}
+        window.dispatchEvent(new Event(USERS_CHANGE_EVENT));
       }
       if (Array.isArray(idbForms) && idbForms.length > 0) {
         const currentRaw = getAllRawForms();
@@ -2941,31 +3678,33 @@ if (typeof window !== 'undefined') {
       // ignore
     }
 
-    // Sincronizar dados imediatamente
-    syncFromServer();
+    // Sincronizar dados iniciais (pula se offline ou no modo manual do inspetor)
+    if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      syncFromServer();
+    }
   })();
 
-  // Sincronização em tempo real via Supabase Realtime + retomada de foco/rede
+  // Sincronização em tempo real via Supabase Realtime + retomada de foco/rede (suspensa no modo manual do inspetor)
   try {
     supabase
       .channel('da-realtime-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'forms' }, () => {
-        syncFromServer();
+        if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'service_orders' }, () => {
-        syncFromServer();
+        if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'form_responses' }, () => {
-        syncFromServer();
+        if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, () => {
-        syncFromServer();
+        if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, () => {
-        syncFromServer();
+        if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) syncFromServer();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-        syncFromServer();
+        if (!manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) syncFromServer();
       })
       .subscribe();
   } catch {
@@ -2973,16 +3712,26 @@ if (typeof window !== 'undefined') {
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && !manualSyncOnlyMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       syncFromServer();
     }
   });
   window.addEventListener('online', () => {
-    syncFromServer();
+    if (!manualSyncOnlyMode) {
+      syncFromServer();
+    }
   });
 
-  // Polling automático a cada 5 segundos (sem sobreposição via mutex ativo, Web <-> APK)
-  setInterval(() => { syncFromServer(); }, 5000);
+  // Polling de retaguarda leve (15s) ativo apenas fora do modo manual do inspetor e quando online e visível
+  setInterval(() => {
+    if (
+      !manualSyncOnlyMode &&
+      document.visibilityState === 'visible' &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      syncFromServer();
+    }
+  }, 15000);
 }
 
 export function newFormField(type: FieldType = 'text'): FormField {
